@@ -1,6 +1,7 @@
-/* Hero warhead — 3D object behind the timeline title (js/hero-warhead.js). Dark theme only. */
+/* Hero warhead — 3D object behind the timeline title (js/hero-warhead.js). Dark: glowing metal. Simple: ink drawing. */
 .hero{isolation:isolate}
 .hero-warhead{position:absolute;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none;opacity:0;transition:opacity 1.6s ease}
 .hero-warhead.ready{opacity:.5}
-body.simple-mode .hero-warhead{display:none}
-@media(max-width:768px){.hero-warhead.ready{opacity:.35}}
+body.simple-mode .hero-warhead.ready{opacity:1}
+@media(max-width:768px){.hero-warhead.ready{opacity:.35}body.simple-mode .hero-warhead.ready{opacity:.85}}
+@media(max-width:560px){body.simple-mode .hero-warhead.ready{opacity:.3}}

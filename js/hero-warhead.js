@@ -1,5 +1,5 @@
 /* Hero warhead — a slowly turning 3D "GPU warhead" behind the timeline title.
-   Dark theme only. three.js is fetched lazily, only when the hero is on screen.
+   Dark theme: glowing metal. Simple theme: ink line drawing. three.js is fetched lazily, only when the hero is on screen.
    Built entirely from code (no model file). */
 (function () {
   'use strict';
@@ -25,17 +25,19 @@
   /* ---------- canvas textures ---------- */
 
   // Exposed circuit band: dark PCB, orange traces, a central die.
-  function circuitTexture(THREE) {
+  function circuitTexture(THREE, light) {
     var c = document.createElement('canvas');
     c.width = 1024; c.height = 256;
     var g = c.getContext('2d');
-    g.fillStyle = '#0b0b10'; g.fillRect(0, 0, 1024, 256);
+    g.fillStyle = light ? '#f3efe7' : '#0b0b10'; g.fillRect(0, 0, 1024, 256);
     var rnd = mulberry(7);
     g.lineCap = 'square';
     for (var i = 0; i < 140; i++) {
       var x = rnd() * 1024, y = rnd() * 256;
       var len = 30 + rnd() * 160;
-      g.strokeStyle = rnd() > 0.82 ? 'rgba(255,85,85,.9)' : 'rgba(255,190,90,' + (0.35 + rnd() * 0.6) + ')';
+      var hot = rnd() > 0.82, al = 0.35 + rnd() * 0.6;
+      g.strokeStyle = light ? (hot ? 'rgba(14,11,8,.85)' : 'rgba(224,120,32,' + al + ')')
+                            : (hot ? 'rgba(255,85,85,.9)' : 'rgba(255,190,90,' + al + ')');
       g.lineWidth = rnd() > 0.7 ? 3 : 1.5;
       g.beginPath(); g.moveTo(x, y);
       var horiz = rnd() > 0.4;
@@ -49,12 +51,13 @@
     // dies around the band (it wraps, so several)
     for (var d = 0; d < 4; d++) {
       var cx = 128 + d * 256;
-      g.fillStyle = '#16161e'; g.fillRect(cx - 52, 76, 104, 104);
-      g.strokeStyle = 'rgba(255,201,106,.9)'; g.lineWidth = 3; g.strokeRect(cx - 52, 76, 104, 104);
+      g.fillStyle = light ? '#e8e1d3' : '#16161e'; g.fillRect(cx - 52, 76, 104, 104);
+      g.strokeStyle = light ? 'rgba(14,11,8,.9)' : 'rgba(255,201,106,.9)'; g.lineWidth = 3; g.strokeRect(cx - 52, 76, 104, 104);
       var grd = g.createRadialGradient(cx, 128, 2, cx, 128, 40);
-      grd.addColorStop(0, '#fff1c8'); grd.addColorStop(0.35, '#ff9a3a'); grd.addColorStop(1, 'rgba(255,60,30,0)');
+      if (light) { grd.addColorStop(0, '#e07820'); grd.addColorStop(0.6, 'rgba(224,120,32,.55)'); grd.addColorStop(1, 'rgba(224,120,32,0)'); }
+      else { grd.addColorStop(0, '#fff1c8'); grd.addColorStop(0.35, '#ff9a3a'); grd.addColorStop(1, 'rgba(255,60,30,0)'); }
       g.fillStyle = grd; g.fillRect(cx - 44, 84, 88, 88);
-      g.fillStyle = 'rgba(255,201,106,.8)';
+      g.fillStyle = light ? 'rgba(14,11,8,.8)' : 'rgba(255,201,106,.8)';
       for (var p = 0; p < 9; p++) {
         g.fillRect(cx - 46 + p * 11, 66, 4, 10); g.fillRect(cx - 46 + p * 11, 180, 4, 10);
       }
@@ -65,32 +68,32 @@
   }
 
   // Casing: gunmetal with panel lines and a stencilled designation.
-  function casingTexture(THREE) {
+  function casingTexture(THREE, light) {
     var c = document.createElement('canvas');
     c.width = 1024; c.height = 512;
     var g = c.getContext('2d');
-    g.fillStyle = '#2a2b33'; g.fillRect(0, 0, 1024, 512);
+    g.fillStyle = light ? '#f3efe7' : '#2a2b33'; g.fillRect(0, 0, 1024, 512);
     var rnd = mulberry(3);
-    for (var i = 0; i < 2200; i++) { // grime / speckle
+    for (var i = 0; i < (light ? 0 : 2200); i++) { // grime / speckle
       g.fillStyle = 'rgba(' + (rnd() > 0.5 ? '0,0,0' : '255,255,255') + ',' + (rnd() * 0.05) + ')';
       g.fillRect(rnd() * 1024, rnd() * 512, 2 + rnd() * 6, 1 + rnd() * 3);
     }
-    g.strokeStyle = 'rgba(0,0,0,.55)'; g.lineWidth = 3;
+    g.strokeStyle = light ? 'rgba(14,11,8,.7)' : 'rgba(0,0,0,.55)'; g.lineWidth = light ? 2 : 3;
     [170, 340].forEach(function (y) { g.beginPath(); g.moveTo(0, y); g.lineTo(1024, y); g.stroke(); });
     for (var x = 0; x < 1024; x += 256) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, 512); g.stroke(); }
-    g.fillStyle = 'rgba(0,0,0,.6)';
+    g.fillStyle = light ? 'rgba(14,11,8,.7)' : 'rgba(0,0,0,.6)';
     for (var r = 0; r < 1024; r += 32) { g.beginPath(); g.arc(r + 16, 178, 3, 0, 7); g.fill(); g.beginPath(); g.arc(r + 16, 332, 3, 0, 7); g.fill(); }
     g.save();
     g.translate(512, 255);
     g.font = 'bold 64px "Share Tech Mono", monospace';
     g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillStyle = 'rgba(255,201,106,.85)';
+    g.fillStyle = light ? '#0e0b08' : 'rgba(255,201,106,.85)';
     g.fillText('LLM-2 // WMD', 0, -10);
     g.font = '26px "Share Tech Mono", monospace';
-    g.fillStyle = 'rgba(221,228,236,.55)';
+    g.fillStyle = light ? 'rgba(14,11,8,.6)' : 'rgba(221,228,236,.55)';
     g.fillText('INFERENCE PAYLOAD  ·  DO NOT PROMPT', 0, 44);
     g.restore();
-    g.fillStyle = 'rgba(255,85,85,.85)';
+    g.fillStyle = light ? '#e07820' : 'rgba(255,85,85,.85)';
     g.fillRect(0, 150, 1024, 12);
     return new THREE.CanvasTexture(c);
   }
@@ -114,6 +117,68 @@
       t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
       return ((t ^ t >>> 14) >>> 0) / 4294967296;
     };
+  }
+
+  /* ---------- Simple theme: ink drawing on paper ---------- */
+
+  var PAPER = [0xf3 / 255, 0xef / 255, 0xe7 / 255], INK = [0x0e / 255, 0x0b / 255, 0x08 / 255];
+
+  // Flat paper (or a light texture) with an ink rim wherever the surface turns away from you.
+  function inkMaterial(THREE, map) {
+    return new THREE.ShaderMaterial({
+      side: THREE.DoubleSide,
+      polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+      uniforms: {
+        map: { value: map || null }, useMap: { value: map ? 1 : 0 },
+        paper: { value: new THREE.Vector3(PAPER[0], PAPER[1], PAPER[2]) },
+        ink: { value: new THREE.Vector3(INK[0], INK[1], INK[2]) }
+      },
+      vertexShader: [
+        'varying vec3 vN; varying vec3 vV; varying vec2 vUv;',
+        'void main(){ vUv = uv; vN = normalize(normalMatrix * normal);',
+        ' vec4 mv = modelViewMatrix * vec4(position, 1.0); vV = normalize(-mv.xyz);',
+        ' gl_Position = projectionMatrix * mv; }'
+      ].join('\n'),
+      fragmentShader: [
+        'uniform sampler2D map; uniform float useMap; uniform vec3 paper; uniform vec3 ink;',
+        'varying vec3 vN; varying vec3 vV; varying vec2 vUv;',
+        'void main(){ vec3 base = useMap > 0.5 ? texture2D(map, vUv).rgb : paper;',
+        ' float d = abs(dot(normalize(vN), normalize(vV)));',
+        ' float rim = 1.0 - smoothstep(0.24, 0.42, d);',
+        ' base *= 0.8 + 0.2 * d;',
+        ' gl_FragColor = vec4(mix(base, ink, rim), 1.0); }'
+      ].join('\n')
+    });
+  }
+
+  // Give every mesh a paper material + crisp ink edges, and remember both looks.
+  function prepareLooks(THREE, warhead) {
+    var casingLight = casingTexture(THREE, true);
+    var circuitLight = circuitTexture(THREE, true);
+    circuitLight.wrapS = THREE.RepeatWrapping;
+    var lineMat = new THREE.LineBasicMaterial({ color: 0x0e0b08 });
+    var meshes = [];
+    warhead.traverse(function (o) { if (o.isMesh) meshes.push(o); });
+    meshes.forEach(function (m) {
+      var map = m.material.map === warhead.userData.circuitTex ? circuitLight
+              : (m.material.map ? casingLight : null);
+      m.userData.dark = m.material;
+      m.userData.light = inkMaterial(THREE, map);
+      var edges = new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry, 28), lineMat);
+      edges.visible = false;
+      m.add(edges);
+      m.userData.edges = edges;
+    });
+    warhead.userData.meshes = meshes;
+    warhead.userData.circuitLight = circuitLight;
+  }
+
+  function applyLook(warhead, simple) {
+    warhead.userData.meshes.forEach(function (m) {
+      m.material = simple ? m.userData.light : m.userData.dark;
+      m.userData.edges.visible = simple;
+    });
+    warhead.userData.glow.visible = !simple;
   }
 
   /* ---------- the model ---------- */
@@ -226,6 +291,8 @@
     var fill = new THREE.PointLight(0xff8a3a, 0.8, 12); fill.position.set(0, 0, 3); scene.add(fill);
 
     var warhead = buildWarhead(THREE);
+    prepareLooks(THREE, warhead);
+    var look = null, baseY = 0;
     var pivot = new THREE.Group();
     pivot.add(warhead);
     pivot.rotation.z = -1.15;   // lying nose-down-right, like a falling bomb
@@ -243,8 +310,17 @@
       if (!w || !h) return;
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
-      // keep the whole warhead in frame on narrow screens
-      camera.position.z = w / h < 0.9 ? 27 : 20;
+      layout();
+    }
+    // Dark: centred behind the title. Simple (wide screens): off to the right, in the empty space.
+    function layout() {
+      var w = hero.clientWidth, h = hero.clientHeight, aspect = w / h;
+      var narrow = aspect < 0.9;
+      camera.position.z = narrow ? 27 : 20;
+      var halfW = camera.position.z * Math.tan(camera.fov * Math.PI / 360) * aspect;
+      pivot.position.x = (look === 'simple' && !narrow) ? halfW * 0.42 : 0;
+      pivot.scale.setScalar(look === 'simple' && !narrow ? 0.85 : 1);
+      baseY = (look === 'simple' && !narrow) ? -0.9 : 0;
       camera.updateProjectionMatrix();
     }
     window.addEventListener('resize', resize);
@@ -258,7 +334,9 @@
     var t0 = performance.now(), last = -1;
     function frame(now) {
       requestAnimationFrame(frame);
-      if (!visible || isSimple() || document.hidden) return;
+      if (!visible || document.hidden) return;
+      var want = isSimple() ? 'simple' : 'dark';
+      if (want !== look) { look = want; applyLook(warhead, look === 'simple'); layout(); }
       if (hero.clientWidth !== last) { last = hero.clientWidth; resize(); }
       var t = (now - t0) / 1000;
       var scrollSpin = (window.scrollY || 0) * 0.004;
@@ -267,11 +345,11 @@
       tiltY += (mouseX * 0.35 - tiltY) * 0.05;
       pivot.rotation.x = 0.25 + tiltX;
       pivot.rotation.y = tiltY;
-      pivot.position.y = reduceMotion ? 0 : Math.sin(t * 0.8) * 0.12;
+      pivot.position.y = baseY + (reduceMotion ? 0 : Math.sin(t * 0.8) * 0.12);
       var pulse = 0.6 + Math.sin(t * 2.2) * 0.2;
       warhead.userData.circuit.emissiveIntensity = pulse;
       warhead.userData.glow.material.opacity = 0.35 + pulse * 0.2;
-      warhead.userData.circuitTex.offset.x = reduceMotion ? 0 : -t * 0.01;
+      warhead.userData.circuitTex.offset.x = warhead.userData.circuitLight.offset.x = reduceMotion ? 0 : -t * 0.01;
       renderer.render(scene, camera);
       canvas.classList.add('ready');
     }
@@ -289,13 +367,13 @@
     else hero.insertBefore(canvas, hero.firstChild);
 
     function maybeStart() {
-      if (started || isSimple() || !hero.offsetParent) return;
+      if (started || !hero.offsetParent) return;
       loadThree(start);
     }
     if ('IntersectionObserver' in window) {
       new IntersectionObserver(function (en) { if (en[0].isIntersecting) maybeStart(); }).observe(hero);
     }
-    // theme or tab may change later
+    // tab may change later
     new MutationObserver(maybeStart).observe(document.body, { attributes: true, attributeFilter: ['class'] });
     maybeStart();
   }
