@@ -713,18 +713,24 @@ function draw(){
   }
   let act3=false;
   if(bd3On){
-    for(const m of S.missiles)bd3ThreatUnder(m);
-    bd3WeaponsUnder();
-    act3=bd3DrawActors();
-    if(act3)for(const m of S.missiles){bd3ThreatOver(m);drawLockBox(m);}
+    if(bd3CineHideActors())act3=true;  /* nuke cutscene: the sky has been cleared */
+    else{
+      for(const m of S.missiles)bd3ThreatUnder(m);
+      bd3WeaponsUnder();
+      act3=bd3DrawActors();
+      if(act3)for(const m of S.missiles){bd3ThreatOver(m);drawLockBox(m);}
+    }
   }
   if(!act3)for(const m of S.missiles){drawThreat(m);drawLockBox(m);}
+  const cineHide=bd3On&&bd3CineHideActors();
+  if(!cineHide){
   drawBullets(S.bullets,'#55ff55');
   drawBullets(S.gpuBullets,'#33ccff');
   drawBullets(S.dcBullets,'#ffb347');
   drawBullets(S.droneBullets,'#ff6666');
   drawBullets(S.friendlyDroneBullets,'#7dffb2');
   drawWeapons(act3);
+  }
   fxDrawParticles();
   if(!bd3On)for(const g of S.gpuStations.slice(0,18)){
     const x=g.x;

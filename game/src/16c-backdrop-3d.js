@@ -242,6 +242,18 @@ function bd3Build(){
   }
 }
 
+function bd3Debris(f,count){
+  let n=0;
+  for(const d of bd3.debris){
+    if(d.life>0)continue;
+    const sz=2+Math.random()*4;
+    d.m.scale.set(sz,sz*(0.6+Math.random()),sz);
+    d.m.position.set(f.b.position.x+(Math.random()-0.5)*f.w,-H/2+f.h*(0.6+Math.random()*0.4),4+Math.random()*10);
+    d.vx=(Math.random()-0.5)*0.16+(f.nuked?f.dir*0.12:0);d.vy=0.06+Math.random()*0.14;d.vr=(Math.random()-0.5)*0.02;d.life=1;d.m.visible=true;
+    if(++n>=count)break;
+  }
+}
+
 /* City impacts: the nearest front building sinks and tilts, goes dark and sheds debris,
    then is quietly rebuilt. Impacts are the explosions the game places at ground level. */
 function bd3Ruins(dt){
@@ -254,25 +266,17 @@ function bd3Ruins(dt){
     if(!best||bd>80)continue;
     if(best.dmg===0){best.dir=Math.random()<0.5?-1:1;best.b.material=bd3.ruinMats;}
     best.dmg=1;best.tm=0;
-    let n=0;
-    for(const d of bd3.debris){
-      if(d.life>0)continue;
-      const sz=2+Math.random()*4;
-      d.m.scale.set(sz,sz*(0.6+Math.random()),sz);
-      d.m.position.set(best.b.position.x+(Math.random()-0.5)*best.w,-H/2+best.h*(0.6+Math.random()*0.4),4+Math.random()*10);
-      d.vx=(Math.random()-0.5)*0.16;d.vy=0.06+Math.random()*0.14;d.vr=(Math.random()-0.5)*0.02;d.life=1;d.m.visible=true;
-      if(++n>=10)break;
-    }
+    bd3Debris(best,10);
   }
   for(const f of bd3.front){
     if(!f.dmg)continue;
     f.tm+=dt;
-    // 0-450ms collapse, hold to 7s, rebuild over 2.5s.
-    let k=f.tm<450?f.tm/450:(f.tm<7000?1:Math.max(0,1-(f.tm-7000)/2500));
+    // 0-450ms collapse, hold to 7s, rebuild over 2.5s. Nuked buildings stay down.
+    let k=f.tm<450?f.tm/450:(f.tm<7000||f.nuked?1:Math.max(0,1-(f.tm-7000)/2500));
     k=k*k*(3-2*k);
-    f.b.position.y=f.y0-f.h*0.42*k;
-    f.b.rotation.z=f.dir*0.13*k;
-    if(f.tm>=9500){f.dmg=0;f.b.material=f.mats;f.b.position.y=f.y0;f.b.rotation.z=0;}
+    f.b.position.y=f.y0-f.h*(f.nuked?0.62:0.42)*k;
+    f.b.rotation.z=f.dir*(f.nuked?0.38:0.13)*k;
+    if(!f.nuked&&f.tm>=9500){f.dmg=0;f.b.material=f.mats;f.b.position.y=f.y0;f.b.rotation.z=0;}
   }
   for(const d of bd3.debris){
     if(d.life<=0)continue;
@@ -300,29 +304,34 @@ function bd3Draw(frameDt){
     // Camera drift: off-axis, so the front plane stays put and only the skyline moves.
     const sx=bd3.reduce?0:Math.sin(t*0.00011)*Math.min(46,W*0.035);
     const cy=H*0.06+(bd3.reduce?0:Math.sin(t*0.00007)*8);
-    cam.position.set(sx,cy,bd3.d);
-    cam.setViewOffset(W,H,-sx,cy,W,H);
-    // Window flicker.
+    bd3CineCamera(cam,sx,cy);
+    // Window flicker, scaled by the cinematic boost (wave surge, nuke blackout).
     if(t>=bd3.nextFlick){
       const f=bd3.flick[Math.floor(Math.random()*bd3.flick.length)];
-      if(f)f.m.emissiveIntensity=f.base*(0.55+Math.random()*0.65);
+      if(f)f.cur=f.base*(0.55+Math.random()*0.65);
       bd3.nextFlick=t+(bd3.reduce?2400:500+Math.random()*900);
     }
-    for(const b of bd3.beacons)b.m.visible=Math.sin(t*0.0035+b.p)>0.55;
+    const boost=bd3CineWindowBoost();
+    for(const f of bd3.flick)f.m.emissiveIntensity=(f.cur||f.base)*boost;
+    const dark=bd3CineBlackout();
+    for(const b of bd3.beacons)b.m.visible=!dark&&Math.sin(t*0.0035+b.p)>0.55;
     bd3Ruins(frameDt||0);
+    bd3CineUpdate();
     // Reactor.
     const rc=bd3.reactor;
     rc.g.visible=!!S.reactorBuilt;
+    const rise=bd3CineReactor(frameDt);
     if(S.reactorBuilt){
       const core=getReactorPosition();
       rc.g.position.x=core.x-W/2;
-      const pulse=0.75+(Math.sin(S.tick*0.008)+1)*0.12;
+      rc.g.position.y=H/2-core.y+rise.y;
+      const pulse=0.75+(Math.sin(S.tick*0.008)+1)*0.12,sp=rise.spin;
       rc.core.scale.setScalar(0.9+pulse*0.2);
-      rc.core.rotation.y=t*0.0012;rc.core.rotation.x=t*0.0007;
-      rc.band.rotation.y=t*0.0006;
-      rc.r1.rotation.set(Math.PI/2.4,t*0.0013,0);
-      rc.r2.rotation.set(t*0.0017,Math.PI/3,0);
-      rc.light.intensity=1.0+pulse*0.5;
+      rc.core.rotation.y=sp*0.0012;rc.core.rotation.x=sp*0.0007;
+      rc.band.rotation.y=sp*0.0006;
+      rc.r1.rotation.set(Math.PI/2.4,sp*0.0013,0);
+      rc.r2.rotation.set(sp*0.0017,Math.PI/3,0);
+      rc.light.intensity=(1.0+pulse*0.5)*rise.burst;
     }
     // Racks: same places as the 2D version.
     const rackXs=[];
@@ -330,8 +339,8 @@ function bd3Draw(frameDt){
     else{for(const fx of[0.14,0.30,0.62,0.78])rackXs.push(W*fx-35);}
     for(let i=0;i<bd3.racks.length;i++){
       const rk=bd3.racks[i],x=rackXs[i];
-      rk.g.visible=x!==undefined;
-      if(x===undefined)continue;
+      rk.g.visible=x!==undefined&&!dark;
+      if(!rk.g.visible)continue;
       rk.g.position.set(x-W/2,H/2-(H-102),0);
       for(let k=0;k<4;k++)rk.leds[k].material=Math.sin(S.tick*0.005+k*1.9+x)>-0.35?rk.on[k%2]:rk.off;
     }
@@ -339,8 +348,8 @@ function bd3Draw(frameDt){
     const st=S.gpuStations?S.gpuStations.slice(0,18):[];
     for(let i=0;i<bd3.gpus.length;i++){
       const gp=bd3.gpus[i],g=st[i];
-      gp.g.visible=!!g;
-      if(!g)continue;
+      gp.g.visible=!!g&&!dark;
+      if(!gp.g.visible)continue;
       gp.g.position.set(g.x-W/2,H/2-(H-51),0);
       gp.fan.rotation.z=-t*0.02;
     }
