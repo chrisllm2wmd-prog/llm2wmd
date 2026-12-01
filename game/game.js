@@ -54,7 +54,7 @@ while(S.gpuStations.length>targetCount)S.gpuStations.pop();for(let i=0;i<S.gpuSt
 function getGpuTarget(){if(!S.gpuStations.length)return null;let best=null;let bestScore=-Infinity;for(const g of S.gpuStations){const score=g.x+Math.random()*14;if(score>bestScore){bestScore=score;best=g;}}
 return best;}
 function droneAttackInProgress(){return S.missiles.some(m=>m.type==='drone'&&m.mode==='gpuDive');}
-function resize(){const rect=root.getElementById('gameWrap').getBoundingClientRect();const dpr=Math.min(window.devicePixelRatio||1,2);canvas.width=Math.max(320,Math.floor(rect.width*dpr));canvas.height=Math.max(380,Math.floor(rect.height*dpr));canvas.style.width=rect.width+'px';canvas.style.height=rect.height+'px';ctx.setTransform(dpr,0,0,dpr,0,0);W=rect.width;H=rect.height;pointerX=W/2;pointerY=H-90;if(S&&S.gpuStations)syncGpuStations();}
+function resize(){const rect=root.getElementById('gameWrap').getBoundingClientRect();const dpr=bd3Dpr2d();canvas.width=Math.max(320,Math.floor(rect.width*dpr));canvas.height=Math.max(380,Math.floor(rect.height*dpr));canvas.style.width=rect.width+'px';canvas.style.height=rect.height+'px';ctx.setTransform(dpr,0,0,dpr,0,0);W=rect.width;H=rect.height;pointerX=W/2;pointerY=H-90;if(S&&S.gpuStations)syncGpuStations();}
 function updateStats(){statsEls.health.textContent=S.health;statsEls.chips.textContent=S.chips;statsEls.gpus.textContent=S.gpus;statsEls.dcs.textContent=S.dcs;statsEls.score.textContent=Math.max(0,Math.round(S.score));statsEls.policy.textContent=`${S.policy} - S${currentPlayableStage()} - ${currentWaveLabel()} - C${S.corruption}`;reconcileHudState();updateStrikeButton();updateDroneButton();updateStockIndicators();}
 function begin(){ensureAudio();resetState();resetWeaponNotice();setGamePhase(GAME_CONFIG.phases.LIVE);if(startOverlay)startOverlay.classList.add('hidden');decisionOverlay.classList.add('hidden');if(strikeOverlay)strikeOverlay.classList.add('hidden');if(pauseOverlay)pauseOverlay.classList.add('hidden');resultOverlay.classList.add('hidden');if(bottomBar)bottomBar.style.display='grid';const pauseBtn=root.getElementById('pauseBtn');if(pauseBtn){pauseBtn.style.display='flex';pauseBtn.style.visibility='visible';}
 ensureHudButton('launchDroneBtn','DRONE');updateStrikeButton();updateDroneButton();S.running=true;lastTs=performance.now();setStatus('Incoming threats detected. Destroy missiles. Collect chips. Build faster than your conscience.');requestAnimationFrame(loop);}
@@ -484,6 +484,7 @@ const fxSprites={};
 let fxBg=null;
 let fxBgKey='';
 let fxLastT=0;
+let fxPausedKey='';
 
 function fxRgb(hex){const n=parseInt(String(hex).slice(1),16);return((n>>16)&255)+','+((n>>8)&255)+','+(n&255);}
 function fxSprite(rgb){
@@ -501,11 +502,14 @@ function fxSprite(rgb){
   return c;
 }
 function fxGlow(x,y,r,rgb,a){
-  ctx.save();
+  /* no save()/restore(): just set and reset the two properties (much cheaper, it runs dozens of times a frame) */
+  if(a<=0.004||x+r<0||x-r>W||y+r<0||y-r>H)return;
+  const op=ctx.globalCompositeOperation,al=ctx.globalAlpha;
   ctx.globalCompositeOperation='lighter';
   ctx.globalAlpha=a;
   ctx.drawImage(fxSprite(rgb),x-r,y-r,r*2,r*2);
-  ctx.restore();
+  ctx.globalCompositeOperation=op;
+  ctx.globalAlpha=al;
 }
 function fxSpawnBurst(x,y,color,power){
   const rgb=fxRgb(color);
@@ -790,7 +794,7 @@ function drawReactorHealth(){
 }
 
 function fxBackground(){
-  const dpr=Math.min(window.devicePixelRatio||1,2);
+  const dpr=bd3Dpr2d();
   const key=W+'x'+H+'@'+dpr;
   if(fxBg&&fxBgKey===key)return fxBg;
   const c=document.createElement('canvas');
@@ -836,13 +840,15 @@ function fxBackground(){
   return c;
 }
 
-function drawGrid(){
-  ctx.drawImage(fxBackground(),0,0,W,H);
+function drawGrid(skyIsLayer){
+  /* With the 3D layer the sky is that layer's CSS background, so it is not repainted here; stars stay above the city. */
+  if(!skyIsLayer)ctx.drawImage(fxBackground(),0,0,W,H);
   ctx.fillStyle='rgba(150,255,170,0.5)';
   for(let i=0;i<34;i++){
     const sp=0.006+(i%5)*0.003;
     const x=(i*97.31)%W;
     const y=((i*53.7)+S.tick*sp)%H;
+    if(skyIsLayer&&y>H*0.5)continue;
     ctx.globalAlpha=0.08+((i*7)%5)*0.04;
     ctx.fillRect(x,y,1.4,1.4);
   }
@@ -1153,13 +1159,21 @@ function draw(){
   const frameDt=fxLastT?Math.min(50,now-fxLastT):16;
   fxLastT=now;
   fxFrameDt=S.paused?0:frameDt;
+  /* Paused (a choice or alert is up): nothing moves, so after one frame stop redrawing until the pointer moves or it resumes. */
+  const pausedKey=(S.paused&&!S.over&&bd3.layer)?(W+'x'+H+':'+pointerX+','+pointerY):'';
+  if(pausedKey&&pausedKey===fxPausedKey)return;
+  fxPausedKey=pausedKey;
   if(!S.paused)fxStepParticles(frameDt);
+  if(bd3.layer){ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,canvas.width,canvas.height);ctx.restore();}
   ctx.save();
+  let shx=0,shy=0;
   if(S.shake>0){
-    ctx.translate((Math.random()-0.5)*S.shake,(Math.random()-0.5)*S.shake);
+    shx=(Math.random()-0.5)*S.shake;shy=(Math.random()-0.5)*S.shake;
+    ctx.translate(shx,shy);
     S.shake*=0.84;
   }
-  drawGrid();
+  bd3.shakeX=shx;bd3.shakeY=shy;
+  drawGrid(bd3.layer);
   const bd3On=bd3Draw(fxFrameDt);
   drawWaveBanner();
   if(S.strikeWave){
@@ -1187,15 +1201,14 @@ function draw(){
     ctx.beginPath();ctx.arc(e.x,e.y,e.r*0.62,0,Math.PI*2);ctx.stroke();
     ctx.restore();
   }
+  /* 3D actors were already rendered by bd3Draw (on the layer below); here only their 2D trails, glows and labels. */
   let act3=false;
-  if(bd3On){
-    if(bd3CineHideActors())act3=true;  /* nuke cutscene: the sky has been cleared */
-    else{
-      for(const m of S.missiles)bd3ThreatUnder(m);
-      bd3WeaponsUnder();
-      act3=bd3DrawActors();
-      if(act3)for(const m of S.missiles){bd3ThreatOver(m);drawLockBox(m);}
-    }
+  if(bd3On&&bd3CineHideActors())act3=true;  /* nuke cutscene: the sky has been cleared */
+  else if(bd3On&&bd3.actorsOn){
+    act3=true;
+    for(const m of S.missiles)bd3ThreatUnder(m);
+    bd3WeaponsUnder();
+    for(const m of S.missiles){bd3ThreatOver(m);drawLockBox(m);}
   }
   if(!act3)for(const m of S.missiles){drawThreat(m);drawLockBox(m);}
   const cineHide=bd3On&&bd3CineHideActors();
@@ -1420,15 +1433,77 @@ function drawWeapons(bodies3d){
   drawWeaponBadge();
 }
 
-/* 3D backdrop (Level 1): city skyline, reactor, data-centre racks and GPU stations, drawn with
-   three.js into an offscreen WebGL canvas and copied onto the game canvas right after the sky.
-   Purely visual: everything sits where the 2D version drew it, so hit areas are unchanged.
-   The camera's off-axis projection keeps the front plane (z=0) pinned to the 2D layout while
-   the skyline behind drifts with a little parallax. Falls back to the 2D drawing if three.js
-   or WebGL is unavailable. three.js is the same cdnjs file the site's hero warhead uses. */
+/* 3D backdrop (Level 1): city skyline, reactor, data-centre racks and GPU stations, drawn with three.js.
+   Purely visual: everything sits where the 2D version drew it, so hit areas are unchanged. The camera's
+   off-axis projection keeps the front plane (z=0) pinned to the 2D layout while the skyline behind
+   drifts with a little parallax. Falls back to the 2D drawing if three.js or WebGL is unavailable.
+   three.js is the same cdnjs file the site's hero warhead uses.
+
+   Built for phones:
+   - The WebGL canvas is its own layer UNDER the (now transparent) 2D game canvas. One render per frame,
+     no copying pixels between canvases. The sky is a CSS background image on that layer, so the browser
+     composites it for free instead of repainting it every frame.
+   - The city is merged into a few big meshes (one draw call per material, not six per building). The
+     front row stays one mesh too; a hit building is re-posed by rewriting just its vertices, and a
+     vertex colour darkens it (the shader is patched so the colour also dims the window glow).
+   - Racks, GPU stations, warning lights and debris are GPU-instanced: one draw call per part, any count.
+   - Every shader is compiled while the scene is built, and the light count never changes, so the reactor
+     coming online or the nuke going off never stalls a frame compiling a new shader.
+   - Adaptive quality: the frame time is watched while playing; if the phone can't hold ~45fps for two
+     seconds, resolution and detail step down (four tiers). Phones start one tier down, low-memory or
+     low-core phones two. No antialiasing on high-density phone screens (the pixels are already tiny). */
 const BD3_URL='https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js';
-const bd3={state:'idle',scene:null,cam:null,W:0,H:0,d:0,t:0,flick:[],beacons:[],racks:[],gpus:[],reactor:null,nextFlick:0,
+const BD3_TIERS=[
+  {pr:1.5,dpr2d:2,edges:true,rows:3,debris:10},
+  {pr:1.25,dpr2d:1.75,edges:true,rows:3,debris:8},
+  {pr:1,dpr2d:1.5,edges:false,rows:2,debris:6},
+  {pr:0.8,dpr2d:1.25,edges:false,rows:1,debris:4}
+];
+var bd3Q=null; // quality state; a var so resize() can safely read it before this part has run
+const bd3={state:'idle',scene:null,cam:null,W:0,H:0,d:0,t:0,flick:[],beacons:[],front:[],debris:[],reactor:null,nextFlick:0,
+  layer:false,skyKey:'',skyUrl:'',shakeX:0,shakeY:0,actorsOn:false,rows:[],v2:null,frontMesh:null,edges:null,rackXs:[],
   reduce:!!(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches)};
+bd3QInit();
+
+function bd3QInit(){
+  const mm=function(q){try{return window.matchMedia(q).matches;}catch(e){return false;}};
+  const coarse=mm('(pointer: coarse)');
+  const mem=navigator.deviceMemory||4,cores=navigator.hardwareConcurrency||4;
+  let tier=coarse?1:0;
+  if(coarse&&(mem<=3||cores<=4))tier=2;
+  bd3Q={tier:tier,start:tier,ema:16.7,jit:0,slow:0,fast:0,last:0,warm:0,lastFrame:-1e9,coarse:coarse};
+}
+function bd3Tier(){return BD3_TIERS[bd3Q.tier];}
+/* 2D canvas resolution: the 3D layer's tier when it is running, otherwise the original (up to 2x). */
+function bd3Dpr2d(){const dpr=window.devicePixelRatio||1;return Math.min(dpr,bd3Q&&bd3&&bd3.layer?BD3_TIERS[bd3Q.tier].dpr2d:2);}
+function bd3Set2dRes(){
+  const dpr=bd3Dpr2d(),w=Math.max(320,Math.floor(W*dpr)),h=Math.max(380,Math.floor(H*dpr));
+  if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+}
+
+/* Called once per drawn frame while running. Steps quality down if frames stay slow, back up if they
+   stay quick. A steady 30fps is treated as a refresh cap (iPhone Low Power Mode, battery savers), not as
+   a slow phone: real overload shows up as uneven frame times. */
+function bd3QMeasure(ts){
+  const q=bd3Q,dt=ts-q.last;q.last=ts;
+  if(!bd3.layer||S.paused||S.over||dt<=0||dt>250){q.warm=ts;q.slow=0;q.fast=0;return;}
+  if(ts-q.warm<2500)return; // ignore the first moments after start, pauses and resizes
+  q.ema+=(dt-q.ema)*0.08;
+  q.jit+=(Math.abs(dt-q.ema)-q.jit)*0.08;
+  const capped=q.ema>29&&q.ema<36&&q.jit<2.5;
+  if(q.ema>21&&!capped)q.slow+=dt;else q.slow=Math.max(0,q.slow-dt);
+  if(q.ema<17.5)q.fast+=dt;else q.fast=0;
+  if(q.slow>2000&&q.tier<BD3_TIERS.length-1){q.tier++;q.slow=0;q.fast=0;q.ema=16.7;q.warm=ts;bd3ApplyTier();}
+  else if(q.fast>10000&&q.tier>q.start){q.tier--;q.fast=0;q.warm=ts;bd3ApplyTier();}
+}
+function bd3ApplyTier(){
+  const t=bd3Tier();
+  if(bd3.edges)bd3.edges.visible=t.edges;
+  for(let i=0;i<bd3.rows.length;i++)bd3.rows[i].visible=i<t.rows;
+  bd3Set2dRes();
+  bd3.skyKey='';
+}
 
 function bd3Load(){
   if(bd3.state!=='idle')return;
@@ -1449,11 +1524,46 @@ function bd3Renderer(){
   let r=window.__LLM2WMD_BD3R;
   if(r&&r.getContext().isContextLost())return null;
   if(!r){
-    try{r=new T.WebGLRenderer({antialias:true,alpha:true,powerPreference:'low-power'});}catch(e){return null;}
+    const aa=!(bd3Q.coarse&&(window.devicePixelRatio||1)>=2);
+    try{r=new T.WebGLRenderer({antialias:aa,alpha:true,stencil:false,powerPreference:'high-performance'});}catch(e){return null;}
     r.setClearColor(0x000000,0);
     window.__LLM2WMD_BD3R=r;
   }
   return r;
+}
+
+/* Put the WebGL canvas in this game's frame, under the 2D canvas. */
+function bd3Mount(r){
+  const el=r.domElement,wrap=canvas.parentNode;
+  if(!wrap)return;
+  if(el.parentNode!==wrap){wrap.insertBefore(el,canvas);bd3.skyKey='';}
+  if(!bd3.layer){
+    el.style.cssText='position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;display:block;background:#02060a no-repeat 0 0/100% 100%;';
+    canvas.style.position='relative';
+    canvas.style.background='transparent'; // the game canvas's own CSS background would hide the layer
+    bd3.layer=true;bd3.skyKey='';
+    bd3Set2dRes();
+  }
+}
+function bd3Fail(e){
+  bd3.state='failed';
+  if(bd3.layer){const r=window.__LLM2WMD_BD3R;if(r)r.domElement.style.display='none';canvas.style.background='';bd3.layer=false;bd3Set2dRes();}
+  if(e&&window.console)console.warn('3D backdrop off:',e);
+}
+/* The sky (gradient, grid, scanlines) as a CSS background on the 3D layer: encoded once per size, off the main loop. */
+function bd3Sky(r){
+  const key=W+'x'+H+'@'+bd3Dpr2d();
+  if(bd3.skyKey===key)return;
+  bd3.skyKey=key;
+  const c=fxBackground();
+  if(!c.toBlob){r.domElement.style.backgroundImage='url('+c.toDataURL()+')';return;}
+  c.toBlob(function(b){
+    if(!b||bd3.skyKey!==key)return;
+    const u=URL.createObjectURL(b);
+    r.domElement.style.backgroundImage='url('+u+')';
+    if(bd3.skyUrl)URL.revokeObjectURL(bd3.skyUrl);
+    bd3.skyUrl=u;
+  });
 }
 
 function bd3Canvas(w,h,paint){const c=document.createElement('canvas');c.width=w;c.height=h;paint(c.getContext('2d'),w,h);return c;}
@@ -1518,24 +1628,89 @@ function bd3Box(T,w,h,dp,cell){
   return g;
 }
 
+/* Merge small static parts into one geometry: [[geometry, matrix], ...] -> one non-indexed geometry. */
+function bd3Merge(T,list){
+  const gs=list.map(function(p){const c=p[0].index?p[0].toNonIndexed():p[0].clone();c.applyMatrix4(p[1]);return c;});
+  const out=new T.BufferGeometry();
+  for(const name of['position','normal','uv']){
+    if(!gs.every(function(g){return g.attributes[name];}))continue;
+    const size=gs[0].attributes[name].itemSize;
+    let n=0;for(const g of gs)n+=g.attributes[name].array.length;
+    const arr=new Float32Array(n);let o=0;
+    for(const g of gs){arr.set(g.attributes[name].array,o);o+=g.attributes[name].array.length;}
+    out.setAttribute(name,new T.BufferAttribute(arr,size));
+  }
+  for(const g of gs)g.dispose();
+  return out;
+}
+function bd3Mat4(T,x,y,z,rx,ry,rz,sx,sy,sz){
+  const o=new T.Object3D();o.position.set(x||0,y||0,z||0);o.rotation.set(rx||0,ry||0,rz||0);o.scale.set(sx||1,sy||1,sz||1);o.updateMatrix();return o.matrix;
+}
+
+/* Lets a vertex/instance colour dim the emissive glow too (three only multiplies the lit colour). */
+function bd3TintEmissive(m){
+  m.onBeforeCompile=function(sh){sh.fragmentShader=sh.fragmentShader.replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\n#if defined(USE_COLOR)||defined(USE_INSTANCING_COLOR)\ntotalEmissiveRadiance*=vColor;\n#endif');};
+  return m;
+}
+
+/* A row of buildings merged into one mesh: one group (draw call) per wall material plus one for roofs.
+   list items: {x,y,z,w,h,dp,mi} (centre). Returns the mesh; with keep, each item gets its vertex block. */
+function bd3City(T,list,mats,roof,keep){
+  const nb=list.length,pos=new Float32Array(nb*72),nor=new Float32Array(nb*72),uv=new Float32Array(nb*48);
+  const groups=mats.map(function(){return[];});groups.push([]);
+  for(let i=0;i<nb;i++){
+    const b=list[i],g=bd3Box(T,b.w,b.h,b.dp,64);
+    const p=g.attributes.position.array,n=g.attributes.normal.array,ix=g.index.array;
+    for(let k=0;k<24;k++){pos[i*72+k*3]=p[k*3]+b.x;pos[i*72+k*3+1]=p[k*3+1]+b.y;pos[i*72+k*3+2]=p[k*3+2]+b.z;}
+    nor.set(n,i*72);uv.set(g.attributes.uv.array,i*48);
+    for(let f=0;f<6;f++){const dst=(f===2||f===3)?groups[mats.length]:groups[b.mi];for(let k=0;k<6;k++)dst.push(ix[f*6+k]+i*24);}
+    if(keep){b.lp=p.slice();b.ln=n.slice();b.vi=i*24;}
+    g.dispose();
+  }
+  const geo=new T.BufferGeometry();
+  geo.setAttribute('position',new T.BufferAttribute(pos,3));
+  geo.setAttribute('normal',new T.BufferAttribute(nor,3));
+  geo.setAttribute('uv',new T.BufferAttribute(uv,2));
+  if(keep){const col=new Float32Array(nb*72);col.fill(1);geo.setAttribute('color',new T.BufferAttribute(col,3));}
+  const idx=[];let start=0;
+  groups.forEach(function(gr,mi){if(gr.length){geo.addGroup(start,gr.length,mi);for(const v of gr)idx.push(v);start+=gr.length;}});
+  geo.setIndex(idx);
+  geo.computeBoundingSphere();
+  return new T.Mesh(geo,mats.concat([roof]));
+}
+
 function bd3Dispose(){
   if(!bd3.scene)return;
+  const seen=new Set();
   bd3.scene.traverse(function(o){
-    if(o.geometry)o.geometry.dispose();
+    if(o.geometry&&!seen.has(o.geometry)){seen.add(o.geometry);o.geometry.dispose();}
+    if(o.isInstancedMesh)o.dispose();
     const ms=o.material?(Array.isArray(o.material)?o.material:[o.material]):[];
-    for(const m of ms){if(m.map)m.map.dispose();if(m.emissiveMap&&m.emissiveMap!==m.map)m.emissiveMap.dispose();m.dispose();}
+    for(const m of ms){if(seen.has(m))continue;seen.add(m);if(m.map)m.map.dispose();if(m.emissiveMap&&m.emissiveMap!==m.map)m.emissiveMap.dispose();m.dispose();}
   });
   bd3.scene=null;
 }
 
-function bd3Build(){
+/* An instanced part: one draw call for every copy. */
+function bd3Inst(T,scene,geo,mat,cap,colored){
+  const im=new T.InstancedMesh(geo,mat,cap);
+  im.frustumCulled=false;im.count=0;
+  im.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  if(colored){const c=new T.Color(1,1,1);for(let i=0;i<cap;i++)im.setColorAt(i,c);}
+  scene.add(im);
+  return im;
+}
+
+function bd3Build(r){
   const T=window.THREE;
   bd3Dispose();
   const scene=new T.Scene();
+  scene.matrixAutoUpdate=false;
   const fov=40,d=(H/2)/Math.tan(fov*Math.PI/360);
   const cam=new T.PerspectiveCamera(fov,W/H,10,d+3000);
   bd3.scene=scene;bd3.cam=cam;bd3.d=d;bd3.W=W;bd3.H=H;
-  bd3.flick=[];bd3.beacons=[];bd3.racks=[];bd3.gpus=[];bd3.front=[];bd3.debris=[];
+  bd3.flick=[];bd3.beacons=[];bd3.front=[];bd3.debris=[];bd3.rows=[];
+  bd3.dummy=new T.Object3D();bd3.col=new T.Color();bd3.v2=new T.Vector2();
   scene.fog=new T.Fog(0x041009,d+60,d+1250);
   scene.add(new T.AmbientLight(0x5f8a68,0.85));
   const moon=new T.DirectionalLight(0xa8dcff,0.5);moon.position.set(-0.5,1,0.7);scene.add(moon);
@@ -1546,131 +1721,141 @@ function bd3Build(){
   const ground=new T.Mesh(new T.PlaneGeometry(W*5,2600),new T.MeshLambertMaterial({color:0x0b1a0e,emissive:0xffffff,emissiveMap:gt,emissiveIntensity:0.35}));
   ground.rotation.x=-Math.PI/2;ground.position.set(0,GY,-1250);scene.add(ground);
 
-  // City. Each layer shares a few window materials; flickering one dims scattered buildings at once.
+  // City. Each layer shares four window materials; flickering one dims scattered buildings at once.
   const win=bd3WindowTex(T);
   const roof=new T.MeshLambertMaterial({color:0x0e1d11});
-  const edge=new T.LineBasicMaterial({color:0x82eb8c,transparent:true,opacity:0.28});
-  const layerMats=function(base,tint){
+  const layerMats=function(base,tint,vc){
     const out=[];
     for(let i=0;i<4;i++){
-      const m=new T.MeshLambertMaterial({color:tint,map:win,emissive:0xffffff,emissiveMap:win,emissiveIntensity:base*(0.75+i*0.12)});
-      out.push(m);bd3.flick.push({m:m,base:m.emissiveIntensity});
+      const m=new T.MeshLambertMaterial({color:tint,map:win,emissive:0xffffff,emissiveMap:win,emissiveIntensity:base*(0.75+i*0.12),vertexColors:!!vc});
+      if(vc)bd3TintEmissive(m);
+      out.push(m);bd3.flick.push({m:m,base:m.emissiveIntensity,cur:m.emissiveIntensity});
     }
     return out;
   };
-  const addBuilding=function(mats,rnd,cx,w,h,dp,z,edges){
-    const wall=mats[Math.floor(rnd()*mats.length)];
-    const geo=bd3Box(T,w,h,dp,64);
-    const b=new T.Mesh(geo,[wall,wall,roof,roof,wall,wall]);
-    b.position.set(cx,GY+h/2,z-dp/2);scene.add(b);
-    if(edges){const e=new T.LineSegments(new T.EdgesGeometry(geo),edge);b.add(e);}
-    return b;
-  };
-  // Front row: the same block pattern the 2D city used, tiled across any width.
+  // Front row: the same block pattern the 2D city used, tiled across any width; plus the darker row just behind.
   const blocks=[[0,32,26],[32,18,22],[58,36,18],[80,22,22],[106,40,16],[126,23,22],[154,30,28],[188,18,20],[212,30,22],[238,36,20],[264,24,26],[296,32,18],[318,16,20],[342,28,22],[366,23,26],[396,34,18],[418,22,20],[442,30,28],[474,24,24],[504,34,22],[532,18,24],[560,26,20]];
-  const frontMats=layerMats(0.8,0x9ab8a0),backMats=layerMats(0.5,0x7f9c86);
-  const rf=bd3Rand(5);
+  const frontMats=layerMats(0.8,0x9ab8a0,true),backMats=layerMats(0.5,0x7f9c86,false);
+  const rf=bd3Rand(5),front=[],back=[];
   for(let off=-1168;off<W+1168;off+=1168){
     for(const[x0,h0,w0]of blocks){
       const x=x0*2+off,w=w0*2,h=h0*2;
       if(x+w<-200||x>W+200)continue;
-      addBuilding(backMats,rf,X(x+14+w/2),w,h*1.35,30+rf()*30,-46,false);
-      const fb=addBuilding(frontMats,rf,X(x+w/2),w,h,26+rf()*24,0,true);
-      bd3.front.push({b:fb,cx:x+w/2,w:w,h:h,y0:fb.position.y,mats:fb.material,dmg:0,tm:0,dir:1});
+      const bh=h*1.35,bdp=30+rf()*30;
+      back.push({x:X(x+14+w/2),y:GY+bh/2,z:-46-bdp/2,w:w,h:bh,dp:bdp,mi:Math.floor(rf()*4)});
+      const dp=26+rf()*24;
+      front.push({x:X(x+w/2),y:GY+h/2,z:-dp/2,w:w,h:h,dp:dp,mi:Math.floor(rf()*4),cx:x+w/2,wx:X(x+w/2),y0:GY+h/2,dmg:0,tm:0,dir:1,sink:0,rz:0});
     }
   }
-  // Skyline rows further back, taller, fading into the fog. Wide enough to cover the edges in perspective.
-  const rows=[{D:260,hMin:0.10,hMax:0.24,b:0.42,tint:0x5a7660},{D:620,hMin:0.14,hMax:0.36,b:0.30,tint:0x4a6450},{D:1100,hMin:0.20,hMax:0.55,b:0.22,tint:0x3c5442}];
+  scene.add(bd3City(T,back,backMats,roof,false));
+  const fm=bd3City(T,front,frontMats,roof,true);scene.add(fm);
+  bd3.frontMesh=fm;bd3.front=front;
+  // Phosphor outlines on the front row: one line mesh, re-posed with the buildings.
+  const eLocal=[];
+  for(const b of front){const g=new T.EdgesGeometry(new T.BoxGeometry(b.w,b.h,b.dp));b.le=g.attributes.position.array.slice();b.ei=eLocal.length/3;for(const v of b.le)eLocal.push(v);g.dispose();}
+  const eg=new T.BufferGeometry();eg.setAttribute('position',new T.BufferAttribute(new Float32Array(eLocal.length),3));
+  bd3.edges=new T.LineSegments(eg,new T.LineBasicMaterial({color:0x82eb8c,transparent:true,opacity:0.28}));
+  bd3.edges.frustumCulled=false;scene.add(bd3.edges);
+  for(const b of front)bd3Pose(b);
+  fm.geometry.computeBoundingSphere();
+
+  // Skyline rows further back, taller, fading into the fog: one merged mesh per row. Wide enough for the edges in perspective.
+  const rowDefs=[{D:260,hMin:0.10,hMax:0.24,b:0.42,tint:0x5a7660},{D:620,hMin:0.14,hMax:0.36,b:0.30,tint:0x4a6450},{D:1100,hMin:0.20,hMax:0.55,b:0.22,tint:0x3c5442}];
   const rs=bd3Rand(23),tall=[];
-  for(const row of rows){
-    const mats=layerMats(row.b,row.tint);
+  for(const row of rowDefs){
+    const mats=layerMats(row.b,row.tint,false),list=[];
     const half=(W/2+120)*(d+row.D)/d;
     for(let x=-half;x<half;){
-      const w=34+rs()*80,h=H*(row.hMin+Math.pow(rs(),1.8)*(row.hMax-row.hMin));
-      const b=addBuilding(mats,rs,x+w/2,w,h,40+rs()*80,-row.D,false);
-      tall.push({b:b,h:h,w:w});
+      const w=34+rs()*80,h=H*(row.hMin+Math.pow(rs(),1.8)*(row.hMax-row.hMin)),dp=40+rs()*80;
+      list.push({x:x+w/2,y:GY+h/2,z:-row.D-dp/2,w:w,h:h,dp:dp,mi:Math.floor(rs()*4)});
+      tall.push({x:x+w/2,z:-row.D-dp/2,h:h});
       x+=w+rs()*26;
     }
+    const m=bd3City(T,list,mats,roof,false);scene.add(m);bd3.rows.push(m);
   }
-  // Red aircraft-warning lights on the tallest towers.
+  // Red aircraft-warning lights on the tallest towers (instanced).
   tall.sort(function(a,b){return b.h-a.h;});
-  const red=new T.MeshBasicMaterial({color:0xff3b30,fog:false});
-  for(let i=0;i<Math.min(8,tall.length);i++){
-    const tb=tall[i];
-    const l=new T.Mesh(new T.BoxGeometry(5,5,5),red);
-    l.position.set(0,tb.h/2+4,0);tb.b.add(l);
-    bd3.beacons.push({m:l,p:i*1.7});
-  }
+  bd3.beaconIM=bd3Inst(T,scene,new T.BoxGeometry(5,5,5),new T.MeshBasicMaterial({color:0xff3b30,fog:false}),8,false);
+  for(let i=0;i<Math.min(8,tall.length);i++)bd3.beacons.push({x:tall[i].x,y:GY+tall[i].h+4,z:tall[i].z,p:i*1.7,row:tall[i].z<-900?2:(tall[i].z<-500?1:0)});
 
-  // Ruined look for buildings hit by an impact, and a pool of falling debris.
-  bd3.ruinMats=[new T.MeshLambertMaterial({color:0x4a4034,map:win,emissive:0xff5a20,emissiveMap:win,emissiveIntensity:0.3}),roof];
-  const debrisGeo=new T.BoxGeometry(1,1,1),debrisMat=new T.MeshLambertMaterial({color:0x2c3a2f,emissive:0x0c140e});
-  for(let i=0;i<40;i++){const m=new T.Mesh(debrisGeo,debrisMat);m.visible=false;scene.add(m);bd3.debris.push({m:m,vx:0,vy:0,vr:0,life:0});}
+  // Debris (instanced pool).
+  bd3.debrisIM=bd3Inst(T,scene,new T.BoxGeometry(1,1,1),new T.MeshLambertMaterial({color:0x2c3a2f,emissive:0x0c140e}),40,false);
+  for(let i=0;i<40;i++)bd3.debris.push({x:0,y:0,z:0,vx:0,vy:0,vr:0,rx:0,rz:0,sx:1,sy:1,life:0});
 
   // Reactor: on a support tower, glass containment with a turning circuit band, a pulsing core, two rings.
   const core=getReactorPosition();
-  const re=new T.Group();re.position.set(X(core.x),Y(core.y),-30);scene.add(re);
+  const re=new T.Group();re.position.set(X(core.x),Y(core.y),-30);re.visible=false;scene.add(re);
   const bronze=new T.MeshLambertMaterial({color:0x4a3418,emissive:0x2a1606});
   const tower=new T.Mesh(new T.BoxGeometry(26,Y(core.y+8)-GY,26),new T.MeshLambertMaterial({color:0x1a140c}));
   tower.position.set(0,(GY-Y(core.y+8))/2-8,0);re.add(tower);
-  const ped=new T.Mesh(new T.BoxGeometry(74,12,52),bronze);ped.position.set(0,-2,0);re.add(ped);
-  const trim=new T.Mesh(new T.BoxGeometry(76,2,54),new T.MeshBasicMaterial({color:0xffb347}));trim.position.set(0,4.5,0);re.add(trim);
-  const glass=new T.Mesh(new T.CylinderGeometry(22,22,38,40,1,true),new T.MeshBasicMaterial({color:0xffb060,transparent:true,opacity:0.10,side:T.DoubleSide,depthWrite:false}));
+  const ped=new T.Mesh(bd3Merge(T,[[new T.BoxGeometry(74,12,52),bd3Mat4(T,0,-2,0)],[new T.CylinderGeometry(25,25,4,32),bd3Mat4(T,0,44,0)],[new T.CylinderGeometry(25,25,4,32),bd3Mat4(T,0,5,0)]]),bronze);re.add(ped);
+  const bright=new T.MeshBasicMaterial({color:0xffb347});
+  const trim=new T.Mesh(new T.BoxGeometry(76,2,54),bright);trim.position.set(0,4.5,0);re.add(trim);
+  const glass=new T.Mesh(new T.CylinderGeometry(22,22,38,32,1,true),new T.MeshBasicMaterial({color:0xffb060,transparent:true,opacity:0.10,side:T.DoubleSide,depthWrite:false}));
   glass.position.set(0,24,0);re.add(glass);
-  const capT=new T.Mesh(new T.CylinderGeometry(25,25,4,40),bronze);capT.position.set(0,44,0);re.add(capT);
-  const capB=new T.Mesh(new T.CylinderGeometry(25,25,4,40),bronze);capB.position.set(0,5,0);re.add(capB);
   const ct=bd3CircuitTex(T);ct.repeat.set(2,1);
-  const band=new T.Mesh(new T.CylinderGeometry(22.6,22.6,8,40,1,true),new T.MeshBasicMaterial({map:ct,transparent:true,opacity:0.9,side:T.DoubleSide}));
+  const band=new T.Mesh(new T.CylinderGeometry(22.6,22.6,8,32,1,true),new T.MeshBasicMaterial({map:ct,transparent:true,opacity:0.9,side:T.DoubleSide}));
   band.position.set(0,12,0);re.add(band);
   const coreM=new T.Mesh(new T.IcosahedronGeometry(9,1),new T.MeshBasicMaterial({color:0xfff2d0}));coreM.position.set(0,18,0);re.add(coreM);
   const ringMat=new T.MeshBasicMaterial({color:0xffa640});
-  const ring1=new T.Mesh(new T.TorusGeometry(16,1.1,8,48),ringMat);ring1.position.copy(coreM.position);re.add(ring1);
-  const ring2=new T.Mesh(new T.TorusGeometry(13,0.9,8,48),ringMat);ring2.position.copy(coreM.position);re.add(ring2);
-  const glow=new T.PointLight(0xffa040,1.4,420);glow.position.set(0,18,8);re.add(glow);
+  const ring1=new T.Mesh(new T.TorusGeometry(16,1.1,6,40),ringMat);ring1.position.copy(coreM.position);re.add(ring1);
+  const ring2=new T.Mesh(new T.TorusGeometry(13,0.9,6,40),ringMat);ring2.position.copy(coreM.position);re.add(ring2);
+  // Lights live at the scene root and are never removed, so shaders never need recompiling mid-game.
+  const glow=new T.PointLight(0xffa040,0,420);scene.add(glow);
   bd3.reactor={g:re,core:coreM,band:band,r1:ring1,r2:ring2,light:glow};
 
-  // Data-centre racks (up to 6), on legs so they read as standing on the ground.
+  // Data-centre racks (up to 6), instanced: body (front face textured), legs, status LEDs.
   const rackFront=bd3RackTex(T);
-  const rackFrontMat=new T.MeshLambertMaterial({map:rackFront,emissive:0xffffff,emissiveMap:rackFront,emissiveIntensity:0.35});
-  const rackSide=new T.MeshLambertMaterial({color:0x2a1d0e,emissive:0x140a02});
-  const ledOn=[new T.MeshBasicMaterial({color:0xffb347}),new T.MeshBasicMaterial({color:0x7dffb2})];
-  const ledOff=new T.MeshBasicMaterial({color:0x3a2a14});
-  const legMat=new T.MeshLambertMaterial({color:0x17110a});
-  const legH=68; // from rack bottom (H-68) to the ground
-  for(let i=0;i<6;i++){
-    const g=new T.Group();g.visible=false;scene.add(g);
-    const body=new T.Mesh(new T.BoxGeometry(70,34,44),[rackSide,rackSide,rackSide,rackSide,rackFrontMat,rackSide]);
-    body.position.set(35,-17,-22);g.add(body);
-    for(const lx of[8,62]){const leg=new T.Mesh(new T.BoxGeometry(4,legH,4),legMat);leg.position.set(lx,-34-legH/2,-22);g.add(leg);}
-    const leds=[];
-    for(let r=0;r<4;r++){const l=new T.Mesh(new T.BoxGeometry(3,4,2),ledOff);l.position.set(61.5,-(6+r*7+2),1);g.add(l);leds.push(l);}
-    bd3.racks.push({g:g,leds:leds,on:ledOn,off:ledOff});
-  }
+  const rackGeo=new T.BoxGeometry(70,34,44);rackGeo.clearGroups();rackGeo.addGroup(0,24,1);rackGeo.addGroup(24,6,0);rackGeo.addGroup(30,6,1);
+  bd3.rackIM=bd3Inst(T,scene,rackGeo,[new T.MeshLambertMaterial({map:rackFront,emissive:0xffffff,emissiveMap:rackFront,emissiveIntensity:0.35}),new T.MeshLambertMaterial({color:0x2a1d0e,emissive:0x140a02})],6,false);
+  bd3.legIM=bd3Inst(T,scene,bd3Merge(T,[[new T.BoxGeometry(4,68,4),bd3Mat4(T,8,-68,-22)],[new T.BoxGeometry(4,68,4),bd3Mat4(T,62,-68,-22)]]),new T.MeshLambertMaterial({color:0x17110a}),6,false);
+  bd3.ledIM=bd3Inst(T,scene,new T.BoxGeometry(3,4,2),new T.MeshBasicMaterial({color:0xffffff}),24,true);
 
-  // GPU stations (up to 18): a small card with a heatsink and a spinning fan, cyan accents.
-  const cardMat=new T.MeshLambertMaterial({color:0x1a2c36,emissive:0x061820});
+  // GPU stations (up to 18), instanced: card, cyan strip, heatsink, spinning fan.
   const cyan=new T.MeshBasicMaterial({color:0x5fd8ff});
-  const sinkMat=new T.MeshLambertMaterial({color:0x7be3ff,emissive:0x1d6c8c});
-  for(let i=0;i<18;i++){
-    const g=new T.Group();g.visible=false;scene.add(g);
-    const card=new T.Mesh(new T.BoxGeometry(22,8,14),cardMat);card.position.set(0,4,-7);g.add(card);
-    const strip=new T.Mesh(new T.BoxGeometry(22.4,1.2,14.4),cyan);strip.position.set(0,7.6,-7);g.add(strip);
-    const sink=new T.Mesh(new T.BoxGeometry(12,4,10),sinkMat);sink.position.set(0,10,-7);g.add(sink);
-    const fan=new T.Group();fan.position.set(0,4,0.4);g.add(fan);
-    const hub=new T.Mesh(new T.TorusGeometry(3,0.5,6,16),cyan);fan.add(hub);
-    for(let k=0;k<3;k++){const bl=new T.Mesh(new T.BoxGeometry(5.4,1.1,0.4),cyan);bl.rotation.z=k*Math.PI/3;fan.add(bl);}
-    bd3.gpus.push({g:g,fan:fan});
+  bd3.cardIM=bd3Inst(T,scene,new T.BoxGeometry(22,8,14),new T.MeshLambertMaterial({color:0x1a2c36,emissive:0x061820}),18,false);
+  bd3.stripIM=bd3Inst(T,scene,new T.BoxGeometry(22.4,1.2,14.4),cyan,18,false);
+  bd3.sinkIM=bd3Inst(T,scene,new T.BoxGeometry(12,4,10),new T.MeshLambertMaterial({color:0x7be3ff,emissive:0x1d6c8c}),18,false);
+  const fanParts=[[new T.TorusGeometry(3,0.5,4,12),bd3Mat4(T)]];
+  for(let k=0;k<3;k++)fanParts.push([new T.BoxGeometry(5.4,1.1,0.4),bd3Mat4(T,0,0,0,0,0,k*Math.PI/3)]);
+  bd3.fanIM=bd3Inst(T,scene,bd3Merge(T,fanParts),cyan,18,false);
+
+  bd3NukeBuild(T,scene);
+  bd3aBuild();
+  // Compile every shader now (hidden parts included), not in the middle of play.
+  cam.updateProjectionMatrix();
+  try{r.compile(scene,cam);if(bd3a.scene)r.compile(bd3a.scene,cam);}catch(e){}
+  bd3ApplyTier();
+}
+
+/* Write one front-row building's vertices (and outline) at its current sink/tilt, and its colour. */
+function bd3Pose(f){
+  const geo=bd3.frontMesh.geometry,P=geo.attributes.position.array,N=geo.attributes.normal.array,C=geo.attributes.color.array;
+  const c=Math.cos(f.rz),s=Math.sin(f.rz),cx=f.wx,cy=f.y0-f.sink,cz=f.z;
+  for(let k=0;k<24;k++){
+    const lx=f.lp[k*3],ly=f.lp[k*3+1],lz=f.lp[k*3+2],o=(f.vi+k)*3;
+    P[o]=lx*c-ly*s+cx;P[o+1]=lx*s+ly*c+cy;P[o+2]=lz+cz;
+    const nx=f.ln[k*3],ny=f.ln[k*3+1];N[o]=nx*c-ny*s;N[o+1]=nx*s+ny*c;
+    const ruin=f.dmg?1:0;C[o]=ruin?0.55:1;C[o+1]=ruin?0.32:1;C[o+2]=ruin?0.22:1;
   }
+  geo.attributes.position.needsUpdate=true;geo.attributes.normal.needsUpdate=true;geo.attributes.color.needsUpdate=true;
+  const E=bd3.edges.geometry.attributes.position.array;
+  for(let k=0;k<f.le.length/3;k++){
+    const lx=f.le[k*3],ly=f.le[k*3+1],lz=f.le[k*3+2],o=(f.ei+k)*3;
+    E[o]=lx*c-ly*s+cx;E[o+1]=lx*s+ly*c+cy;E[o+2]=lz+cz;
+  }
+  bd3.edges.geometry.attributes.position.needsUpdate=true;
 }
 
 function bd3Debris(f,count){
   let n=0;
+  count=Math.min(count,bd3Tier().debris);
   for(const d of bd3.debris){
     if(d.life>0)continue;
     const sz=2+Math.random()*4;
-    d.m.scale.set(sz,sz*(0.6+Math.random()),sz);
-    d.m.position.set(f.b.position.x+(Math.random()-0.5)*f.w,-H/2+f.h*(0.6+Math.random()*0.4),4+Math.random()*10);
-    d.vx=(Math.random()-0.5)*0.16+(f.nuked?f.dir*0.12:0);d.vy=0.06+Math.random()*0.14;d.vr=(Math.random()-0.5)*0.02;d.life=1;d.m.visible=true;
+    d.sx=sz;d.sy=sz*(0.6+Math.random());
+    d.x=f.wx+(Math.random()-0.5)*f.w;d.y=-H/2+f.h*(0.6+Math.random()*0.4);d.z=4+Math.random()*10;
+    d.vx=(Math.random()-0.5)*0.16+(f.nuked?f.dir*0.12:0);d.vy=0.06+Math.random()*0.14;d.vr=(Math.random()-0.5)*0.02;d.rx=0;d.rz=0;d.life=1;
     if(++n>=count)break;
   }
 }
@@ -1685,7 +1870,7 @@ function bd3Ruins(dt){
     let best=null,bd=1e9;
     for(const f of bd3.front){const dd=Math.abs(f.cx-e.x);if(dd<bd){bd=dd;best=f;}}
     if(!best||bd>80)continue;
-    if(best.dmg===0){best.dir=Math.random()<0.5?-1:1;best.b.material=bd3.ruinMats;}
+    if(best.dmg===0)best.dir=Math.random()<0.5?-1:1;
     best.dmg=1;best.tm=0;
     bd3Debris(best,10);
   }
@@ -1695,31 +1880,38 @@ function bd3Ruins(dt){
     // 0-450ms collapse, hold to 7s, rebuild over 2.5s. Nuked buildings stay down.
     let k=f.tm<450?f.tm/450:(f.tm<7000||f.nuked?1:Math.max(0,1-(f.tm-7000)/2500));
     k=k*k*(3-2*k);
-    f.b.position.y=f.y0-f.h*(f.nuked?0.62:0.42)*k;
-    f.b.rotation.z=f.dir*(f.nuked?0.38:0.13)*k;
-    if(!f.nuked&&f.tm>=9500){f.dmg=0;f.b.material=f.mats;f.b.position.y=f.y0;f.b.rotation.z=0;}
+    f.sink=f.h*(f.nuked?0.62:0.42)*k;f.rz=f.dir*(f.nuked?0.38:0.13)*k;
+    if(!f.nuked&&f.tm>=9500){f.dmg=0;f.sink=0;f.rz=0;}
+    if(dt>0||f.tm===0)bd3Pose(f);
   }
+  const im=bd3.debrisIM,dm=bd3.dummy;let n=0;
   for(const d of bd3.debris){
     if(d.life<=0)continue;
-    d.vy-=0.0006*dt;
-    d.m.position.x+=d.vx*dt;d.m.position.y+=d.vy*dt;
-    d.m.rotation.x+=d.vr*dt;d.m.rotation.z+=d.vr*dt*0.7;
-    if(d.m.position.y<-H/2){d.life=0;d.m.visible=false;}
+    d.vy-=0.0006*dt;d.x+=d.vx*dt;d.y+=d.vy*dt;d.rx+=d.vr*dt;d.rz+=d.vr*dt*0.7;
+    if(d.y<-H/2){d.life=0;continue;}
+    dm.position.set(d.x,d.y,d.z);dm.rotation.set(d.rx,0,d.rz);dm.scale.set(d.sx,d.sy,d.sx);dm.updateMatrix();
+    im.setMatrixAt(n++,dm.matrix);
   }
+  im.count=n;if(n)im.instanceMatrix.needsUpdate=true;
 }
 
-/* Draws the 3D backdrop onto the game canvas. Returns true if it drew (so the 2D versions are skipped). */
+function bd3Place(im,i,x,y,z,rz){const dm=bd3.dummy;dm.position.set(x,y,z);dm.rotation.set(0,0,rz||0);dm.scale.set(1,1,1);dm.updateMatrix();im.setMatrixAt(i,dm.matrix);}
+
+/* Renders the 3D layer. Returns true if it drew (so the 2D versions are skipped). */
 function bd3Draw(frameDt){
   if(bd3.state==='idle'||bd3.state==='loading'){bd3Load();if(bd3.state!=='ready')return false;}
   if(bd3.state!=='ready'||!W||!H)return false;
   const r=bd3Renderer();
-  if(!r){bd3.state='failed';return false;}
+  if(!r){bd3Fail();return false;}
+  const dark=bd3CineBlackout();
   try{
-    if(!bd3.scene||bd3.W!==W||bd3.H!==H)bd3Build();
-    const pr=Math.min(window.devicePixelRatio||1,1.5);
+    bd3Mount(r);
+    if(!bd3.scene||bd3.W!==W||bd3.H!==H)bd3Build(r);
+    const pr=Math.min(window.devicePixelRatio||1,bd3Tier().pr);
     if(r.getPixelRatio()!==pr)r.setPixelRatio(pr);
-    const sz=r.getSize(new window.THREE.Vector2());
-    if(sz.x!==W||sz.y!==H)r.setSize(W,H,false);
+    r.getSize(bd3.v2);
+    if(bd3.v2.x!==W||bd3.v2.y!==H)r.setSize(W,H,false);
+    bd3Sky(r);
     bd3.t+=frameDt||0;
     const t=bd3.t,cam=bd3.cam;
     // Camera drift: off-axis, so the front plane stays put and only the skyline moves.
@@ -1733,9 +1925,10 @@ function bd3Draw(frameDt){
       bd3.nextFlick=t+(bd3.reduce?2400:500+Math.random()*900);
     }
     const boost=bd3CineWindowBoost();
-    for(const f of bd3.flick)f.m.emissiveIntensity=(f.cur||f.base)*boost;
-    const dark=bd3CineBlackout();
-    for(const b of bd3.beacons)b.m.visible=!dark&&Math.sin(t*0.0035+b.p)>0.55;
+    for(const f of bd3.flick)f.m.emissiveIntensity=f.cur*boost;
+    let nb=0;const rows=bd3Tier().rows;
+    for(const b of bd3.beacons)if(!dark&&b.row<rows&&Math.sin(t*0.0035+b.p)>0.55)bd3Place(bd3.beaconIM,nb++,b.x,b.y,b.z);
+    bd3.beaconIM.count=nb;bd3.beaconIM.instanceMatrix.needsUpdate=true;
     bd3Ruins(frameDt||0);
     bd3CineUpdate();
     // Reactor.
@@ -1752,39 +1945,53 @@ function bd3Draw(frameDt){
       rc.band.rotation.y=sp*0.0006;
       rc.r1.rotation.set(Math.PI/2.4,sp*0.0013,0);
       rc.r2.rotation.set(sp*0.0017,Math.PI/3,0);
+      rc.light.position.set(rc.g.position.x,rc.g.position.y+18,-22);
       rc.light.intensity=(1.0+pulse*0.5)*rise.burst;
-    }
+    }else rc.light.intensity=0;
     // Racks: same places as the 2D version.
-    const rackXs=[];
-    if(!S.reactorBuilt){for(let i=0;i<Math.min(S.dcs,6);i++)rackXs.push(W-78-i*84);}
-    else{for(const fx of[0.14,0.30,0.62,0.78])rackXs.push(W*fx-35);}
-    for(let i=0;i<bd3.racks.length;i++){
-      const rk=bd3.racks[i],x=rackXs[i];
-      rk.g.visible=x!==undefined&&!dark;
-      if(!rk.g.visible)continue;
-      rk.g.position.set(x-W/2,H/2-(H-102),0);
-      for(let k=0;k<4;k++)rk.leds[k].material=Math.sin(S.tick*0.005+k*1.9+x)>-0.35?rk.on[k%2]:rk.off;
+    const xs=bd3.rackXs;xs.length=0;
+    if(!dark){
+      if(!S.reactorBuilt){for(let i=0;i<Math.min(S.dcs,6);i++)xs.push(W-78-i*84);}
+      else{xs.push(W*0.14-35,W*0.30-35,W*0.62-35,W*0.78-35);}
     }
+    const ry=H/2-(H-102),col=bd3.col;
+    for(let i=0;i<xs.length;i++){
+      const x=xs[i]-W/2;
+      bd3Place(bd3.rackIM,i,x+35,ry-17,-22);
+      bd3Place(bd3.legIM,i,x,ry,0);
+      for(let k=0;k<4;k++){
+        const on=Math.sin(S.tick*0.005+k*1.9+xs[i])>-0.35;
+        bd3Place(bd3.ledIM,i*4+k,x+61.5,ry-(6+k*7+2),1);
+        bd3.ledIM.setColorAt(i*4+k,col.setHex(on?(k%2?0x7dffb2:0xffb347):0x3a2a14));
+      }
+    }
+    bd3.rackIM.count=bd3.legIM.count=xs.length;bd3.ledIM.count=xs.length*4;
+    bd3.rackIM.instanceMatrix.needsUpdate=bd3.legIM.instanceMatrix.needsUpdate=bd3.ledIM.instanceMatrix.needsUpdate=true;
+    if(bd3.ledIM.instanceColor)bd3.ledIM.instanceColor.needsUpdate=true;
     // GPU stations.
-    const st=S.gpuStations?S.gpuStations.slice(0,18):[];
-    for(let i=0;i<bd3.gpus.length;i++){
-      const gp=bd3.gpus[i],g=st[i];
-      gp.g.visible=!!g&&!dark;
-      if(!gp.g.visible)continue;
-      gp.g.position.set(g.x-W/2,H/2-(H-51),0);
-      gp.fan.rotation.z=-t*0.02;
+    const st=S.gpuStations||[],ng=dark?0:Math.min(18,st.length),gy=H/2-(H-51);
+    for(let i=0;i<ng;i++){
+      const x=st[i].x-W/2;
+      bd3Place(bd3.cardIM,i,x,gy+4,-7);bd3Place(bd3.stripIM,i,x,gy+7.6,-7);bd3Place(bd3.sinkIM,i,x,gy+10,-7);bd3Place(bd3.fanIM,i,x,gy+4,0.4,-t*0.02);
     }
+    for(const im of[bd3.cardIM,bd3.stripIM,bd3.sinkIM,bd3.fanIM]){im.count=ng;im.instanceMatrix.needsUpdate=true;}
     r.render(bd3.scene,cam);
-    ctx.drawImage(r.domElement,0,0,W,H);
+    // Missiles, drones, parachutes, weapons and fireballs: a second pass in the same frame, always in front.
+    bd3.actorsOn=false;
+    if(!bd3CineHideActors()&&bd3aSync()){
+      r.autoClear=false;r.clearDepth();r.render(bd3a.scene,cam);r.autoClear=true;
+      bd3.actorsOn=true;
+    }
   }catch(e){
-    bd3.state='failed';
-    if(window.console)console.warn('3D backdrop off:',e);
+    bd3Fail(e);
     return false;
   }
   // Glow sprites on top, as the 2D version had.
-  for(const x of(S.reactorBuilt?[0.14,0.30,0.62,0.78].map(function(f){return W*f-35;}):[]))fxGlow(x+35,H-70,52,'255,159,45',0.2);
-  if(!S.reactorBuilt)for(let i=0;i<Math.min(S.dcs,6);i++)fxGlow(W-78-i*84+35,H-70,52,'255,159,45',0.2);
-  for(const g of(S.gpuStations||[]).slice(0,18))fxGlow(g.x,H-55,20,'51,204,255',0.28);
+  if(!dark){
+    for(const x of bd3.rackXs)fxGlow(x+35,H-70,52,'255,159,45',0.2);
+    const st=S.gpuStations||[];
+    for(let i=0;i<Math.min(18,st.length);i++)fxGlow(st[i].x,H-55,20,'51,204,255',0.28);
+  }
   if(S.reactorBuilt){const core=getReactorPosition();const pulse=0.75+(Math.sin(S.tick*0.008)+1)*0.12;fxGlow(core.x,core.y-18,70,'255,170,70',0.35*pulse);}
   return true;
 }
@@ -1792,72 +1999,83 @@ bd3Load();
 
 /* 3D actors (Level 2): incoming missiles as small copies of the site's GPU warhead, drones with
    spinning rotors, civilians under 3D parachutes, the player's homing missiles and carpet bombs,
-   and fireballs with tilted shockwave rings. Rendered as a second three.js pass with the same
-   camera as the backdrop (front plane pinned to the 2D layout), so every model sits exactly where
-   the 2D shape was. Trails, glows, labels, health pips and lock boxes stay 2D on top.
-   Only used when the 3D backdrop is running; otherwise the 2D drawing is used. */
-const bd3a={scene:null,failed:false,pools:null,G:null,M:null};
+   and fireballs with tilted shockwave rings. Rendered right after the backdrop, in the same frame and
+   with the same camera (front plane pinned to the 2D layout), so every model sits exactly where the
+   2D shape was. Trails, glows, labels, health pips and lock boxes stay 2D, on the canvas above.
 
-function bd3aPool(make){return{items:[],n:0,make:make};}
-function bd3aTake(p){let it=p.items[p.n];if(!it){it=p.make();p.items.push(it);bd3a.scene.add(it.g);}it.g.visible=true;p.n++;return it;}
-function bd3aHideRest(p){for(let i=p.n;i<p.items.length;i++)p.items[i].g.visible=false;p.n=0;}
+   Built for phones: each kind of actor is a template model that is never drawn itself. Every frame the
+   template is posed once per actor and each of its parts is copied into a GPU-instanced mesh, so a sky
+   full of missiles costs the same handful of draw calls as one missile (about 30 in total, for
+   everything). Colour differences (drone team, blinking lamps, fading fireballs) are per-instance
+   colours; the shader patch from the backdrop lets that colour tint the glow too. */
+const bd3a={scene:null,kinds:null,failed:false,M:null};
+
+/* One kind of actor: a template plus one instanced mesh per visible part. */
+function bd3aKind(T,scene,tpl,cap){
+  tpl.updateMatrixWorld(true);
+  const parts=[];
+  tpl.traverse(function(o){
+    if(!o.isMesh)return;
+    const tint=!!o.userData.tint;
+    const im=bd3Inst(T,scene,o.geometry,o.material,cap,tint);
+    parts.push({src:o,im:im,n:0,cap:cap,tint:tint});
+  });
+  return{tpl:tpl,parts:parts};
+}
+function bd3aVis(o,root){while(o&&o!==root){if(!o.visible)return false;o=o.parent;}return true;}
+function bd3aGrow(p){
+  const T=window.THREE,old=p.im,cap=p.cap*2;
+  const im=bd3Inst(T,bd3a.scene,old.geometry,old.material,cap,p.tint);
+  im.instanceMatrix.array.set(old.instanceMatrix.array);
+  if(p.tint&&old.instanceColor)im.instanceColor.array.set(old.instanceColor.array);
+  bd3a.scene.remove(old);old.dispose();
+  p.im=im;p.cap=cap;
+}
+function bd3aBegin(k){for(const p of k.parts)p.n=0;}
+/* Copy the posed template into the next instance of every visible part. */
+function bd3aEmit(k){
+  k.tpl.updateMatrixWorld(true);
+  for(const p of k.parts){
+    if(!bd3aVis(p.src,k.tpl))continue;
+    if(p.n>=p.cap)bd3aGrow(p);
+    p.im.setMatrixAt(p.n,p.src.matrixWorld);
+    if(p.tint)p.im.setColorAt(p.n,p.src.userData.tint);
+    p.n++;
+  }
+}
+function bd3aEnd(k){
+  for(const p of k.parts){
+    p.im.count=p.n;
+    if(p.n){p.im.instanceMatrix.needsUpdate=true;if(p.tint&&p.im.instanceColor)p.im.instanceColor.needsUpdate=true;}
+  }
+}
 
 function bd3aBuild(){
   const T=window.THREE;
+  if(bd3a.scene){
+    const seen=new Set();
+    bd3a.scene.traverse(function(o){if(o.isInstancedMesh)o.dispose();if(o.geometry&&!seen.has(o.geometry)){seen.add(o.geometry);o.geometry.dispose();}});
+  }
   const scene=new T.Scene();
-  bd3a.scene=scene;
+  bd3a.scene=scene;bd3a.failed=false;
   scene.add(new T.AmbientLight(0x8fa898,0.8));
   const key=new T.DirectionalLight(0xffffff,0.85);key.position.set(-0.4,0.8,1);scene.add(key);
   const under=new T.DirectionalLight(0xff9a50,0.5);under.position.set(0.5,-0.8,0.5);scene.add(under);
   const add={transparent:true,depthWrite:false,blending:T.AdditiveBlending};
-
-  // Warhead: the hero model's lathe profile, simplified. Nose is +Y; scaled to ~26px long.
-  const pts=[];
-  for(let i=0;i<=8;i++){const t=i/8;pts.push(new T.Vector2(Math.sin(t*Math.PI/2)*0.98+0.001,4.2-t*1.9));}
-  pts.push(new T.Vector2(1,2.0),new T.Vector2(1,-1.6),new T.Vector2(0.92,-2.0),new T.Vector2(0.55,-3.1),new T.Vector2(0.5,-3.25),new T.Vector2(0.001,-3.25));
-  const stripes=new T.CanvasTexture(bd3Canvas(128,16,function(g){for(let i=0;i<8;i++){g.fillStyle=i%2?'#ff8a3a':'#f2f2f2';g.fillRect(i*16,0,16,16);}}));
-  bd3a.G={
-    whBody:new T.LatheGeometry(pts,14),
-    whBand:new T.CylinderGeometry(1.04,1.04,0.95,14,1,true),
-    whFin:new T.BoxGeometry(1.25,1.4,0.1),
-    whRing:new T.CylinderGeometry(1.72,1.72,0.55,16,1,true),
-    flame:new T.ConeGeometry(0.75,1,10,1,true),
-    octa:new T.OctahedronGeometry(1,0),
-    arm:new T.BoxGeometry(26,1.2,1.6),
-    disc:new T.CircleGeometry(5.5,18),
-    blade:new T.BoxGeometry(10,0.4,1.3),
-    lamp:new T.SphereGeometry(1.5,8,6),
-    head:new T.SphereGeometry(3.2,10,8),
-    torso:new T.CylinderGeometry(2.1,2.6,7,8),
-    limb:new T.BoxGeometry(1.4,5,1.4),
-    dome:new T.SphereGeometry(11,18,6,0,Math.PI*2,0,Math.PI/2),
-    pmBody:new T.CylinderGeometry(2.2,2.2,12,10),
-    pmNose:new T.ConeGeometry(2.2,5,10),
-    pmFinA:new T.BoxGeometry(3,2.6,0.4),
-    pmFinB:new T.BoxGeometry(3,0.4,2.6),
-    bomb:new T.SphereGeometry(1,12,10),
-    bombBand:new T.TorusGeometry(3.7,0.5,6,18),
-    bombFinA:new T.BoxGeometry(7,3,0.5),
-    bombFinB:new T.BoxGeometry(0.5,3,7),
-    ball:new T.IcosahedronGeometry(1,2),
-    ring:new T.RingGeometry(0.86,1,48)
-  };
-  const G=bd3a.G;
-  bd3a.M={
+  const C=function(hex){return new T.Color(hex);};
+  const M={
     whMetal:new T.MeshLambertMaterial({color:0x6e6560,emissive:0x16110e}),
     whDark:new T.MeshLambertMaterial({color:0x2a2b33,side:T.DoubleSide}),
     whBand:new T.MeshBasicMaterial({color:0xffa040}),
     flame:new T.MeshBasicMaterial(Object.assign({color:0xffd27a,opacity:0.9,side:T.DoubleSide},add)),
-    droneBody:{hostile:new T.MeshLambertMaterial({color:0xff5a74,emissive:0x5a1020}),friendly:new T.MeshLambertMaterial({color:0x52ff9c,emissive:0x0d4a26})},
+    tinted:bd3TintEmissive(new T.MeshLambertMaterial({color:0xffffff,emissive:0x5a5a5a})),
+    tintAdd:new T.MeshBasicMaterial(Object.assign({color:0xffffff,side:T.DoubleSide},add)),
+    tintFlat:new T.MeshBasicMaterial({color:0xffffff}),
     droneArm:new T.MeshLambertMaterial({color:0x2c2f38}),
-    disc:{hostile:new T.MeshBasicMaterial(Object.assign({color:0xff3355,opacity:0.28,side:T.DoubleSide},add)),friendly:new T.MeshBasicMaterial(Object.assign({color:0x39ff8a,opacity:0.28,side:T.DoubleSide},add))},
     blade:new T.MeshLambertMaterial({color:0xd8dde6}),
-    lampOn:{hostile:new T.MeshBasicMaterial({color:0xff2828}),friendly:new T.MeshBasicMaterial({color:0xeafff2})},
-    lampOff:new T.MeshBasicMaterial({color:0x331014}),
     skin:new T.MeshLambertMaterial({color:0xe6e6ea,emissive:0x2a2a2e}),
     suit:new T.MeshLambertMaterial({color:0x7a7a86,emissive:0x16161a}),
-    canopy:new T.MeshLambertMaterial({map:stripes,side:T.DoubleSide,emissive:0xffffff,emissiveMap:stripes,emissiveIntensity:0.25}),
-    cord:new T.LineBasicMaterial({color:0xf5f5f5,transparent:true,opacity:0.8}),
+    cord:new T.MeshBasicMaterial({color:0xf0f0f0}),
     pmBody:new T.MeshLambertMaterial({color:0xe9e2d6,emissive:0x242018}),
     pmNose:new T.MeshLambertMaterial({color:0xff6a2a,emissive:0x401406}),
     pmFin:new T.MeshLambertMaterial({color:0xb8431c}),
@@ -1866,74 +2084,88 @@ function bd3aBuild(){
     bombFin:new T.MeshLambertMaterial({color:0xc99a3a}),
     bombLamp:new T.MeshBasicMaterial({color:0xff5a3a})
   };
-  const M=bd3a.M;
+  const stripes=new T.CanvasTexture(bd3Canvas(128,16,function(g){for(let i=0;i<8;i++){g.fillStyle=i%2?'#ff8a3a':'#f2f2f2';g.fillRect(i*16,0,16,16);}}));
+  M.canopy=new T.MeshLambertMaterial({map:stripes,side:T.DoubleSide,emissive:0xffffff,emissiveMap:stripes,emissiveIntensity:0.25});
+  bd3a.M=M;
+  bd3a.col={hostile:C(0xff5a74),friendly:C(0x52ff9c),discH:C(0xff3355).multiplyScalar(0.28),discF:C(0x39ff8a).multiplyScalar(0.28),
+    lampH:C(0xff2828),lampF:C(0xeafff2),lampOff:C(0x331014),core:C(0xfff1c8),ring:C(0xffc890)};
+  const mesh=function(geo,mat,parent,x,y,z){const m=new T.Mesh(geo,mat);m.position.set(x||0,y||0,z||0);parent.add(m);return m;};
+  const K={};
 
-  bd3a.pools={
-    warhead:bd3aPool(function(){
-      const g=new T.Group(),spin=new T.Group();g.add(spin);spin.scale.setScalar(3.3);
-      spin.add(new T.Mesh(G.whBody,M.whMetal));
-      const band=new T.Mesh(G.whBand,M.whBand);band.position.y=0.95;spin.add(band);
-      for(let k=0;k<4;k++){const w=new T.Group();w.rotation.y=k*Math.PI/2+Math.PI/4;const f=new T.Mesh(G.whFin,M.whDark);f.position.set(1.15,-2.5,0);w.add(f);spin.add(w);}
-      const ring=new T.Mesh(G.whRing,M.whDark);ring.position.y=-3.0;spin.add(ring);
-      const fl=new T.Mesh(G.flame,M.flame);fl.rotation.x=Math.PI;spin.add(fl);
-      return{g:g,spin:spin,flame:fl};
-    }),
-    drone:bd3aPool(function(){
-      const g=new T.Group(),tilt=new T.Group();g.add(tilt);tilt.rotation.x=0.55;
-      const body=new T.Mesh(G.octa,M.droneBody.hostile);body.scale.set(6,4.5,6);tilt.add(body);
-      for(const a of[Math.PI/4,-Math.PI/4]){const arm=new T.Mesh(G.arm,M.droneArm);arm.rotation.y=a;tilt.add(arm);}
-      const rotors=[];
-      for(const[sx,sz]of[[1,1],[1,-1],[-1,1],[-1,-1]]){
-        const r=new T.Group();r.position.set(sx*9.2,1.6,sz*9.2);tilt.add(r);
-        const disc=new T.Mesh(G.disc,M.disc.hostile);disc.rotation.x=-Math.PI/2;r.add(disc);
-        const bl=new T.Mesh(G.blade,M.blade);r.add(bl);
-        rotors.push({r:r,disc:disc});
-      }
-      const lamp=new T.Mesh(G.lamp,M.lampOff);lamp.position.set(0,-3.2,3.5);tilt.add(lamp);
-      return{g:g,tilt:tilt,body:body,rotors:rotors,lamp:lamp};
-    }),
-    civilian:bd3aPool(function(){
-      const g=new T.Group(),person=new T.Group();g.add(person);
-      person.add(new T.Mesh(G.head,M.skin));
-      const torso=new T.Mesh(G.torso,M.suit);torso.position.y=-6.6;person.add(torso);
-      const armL=new T.Mesh(G.limb,M.suit);armL.position.set(-3.4,-4.2,0);armL.rotation.z=-0.5;person.add(armL);
-      const armR=new T.Mesh(G.limb,M.suit);armR.position.set(3.4,-4.2,0);armR.rotation.z=0.5;person.add(armR);
-      const legL=new T.Mesh(G.limb,M.suit);legL.position.set(-1.2,-12,0);person.add(legL);
-      const legR=new T.Mesh(G.limb,M.suit);legR.position.set(1.2,-12,0);person.add(legR);
-      const chute=new T.Group();chute.position.y=11;g.add(chute);
-      const dome=new T.Mesh(G.dome,M.canopy);dome.scale.y=0.7;chute.add(dome);
-      const cp=[];
-      for(let k=0;k<6;k++){const a=k/6*Math.PI*2;cp.push(Math.cos(a)*11,0,Math.sin(a)*11,Math.cos(a)*2.2,-12.5,Math.sin(a)*2.2);}
-      const cg=new T.BufferGeometry();cg.setAttribute('position',new T.Float32BufferAttribute(cp,3));
-      chute.add(new T.LineSegments(cg,M.cord));
-      return{g:g,person:person,chute:chute,arms:[armL,armR]};
-    }),
-    pmissile:bd3aPool(function(){
-      const g=new T.Group(),spin=new T.Group();g.add(spin);
-      const body=new T.Mesh(G.pmBody,M.pmBody);body.rotation.z=-Math.PI/2;body.position.x=-1;spin.add(body);
-      const nose=new T.Mesh(G.pmNose,M.pmNose);nose.rotation.z=-Math.PI/2;nose.position.x=7.5;spin.add(nose);
-      const fa=new T.Mesh(G.pmFinA,M.pmFin);fa.position.x=-6;spin.add(fa);
-      const fb=new T.Mesh(G.pmFinB,M.pmFin);fb.position.x=-6;spin.add(fb);
-      const fl=new T.Mesh(G.flame,M.flame);fl.rotation.z=Math.PI/2;fl.scale.set(2.6,6,2.6);spin.add(fl);
-      return{g:g,spin:spin,flame:fl};
-    }),
-    bomb:bd3aPool(function(){
-      const g=new T.Group(),tilt=new T.Group();g.add(tilt);tilt.rotation.x=0.4;
-      const b=new T.Mesh(G.bomb,M.bomb);b.scale.set(3.6,6.5,3.6);tilt.add(b);
-      const band=new T.Mesh(G.bombBand,M.bombBand);band.rotation.x=Math.PI/2;band.position.y=1;tilt.add(band);
-      const fa=new T.Mesh(G.bombFinA,M.bombFin);fa.position.y=7.6;tilt.add(fa);
-      const fb=new T.Mesh(G.bombFinB,M.bombFin);fb.position.y=7.6;tilt.add(fb);
-      const lamp=new T.Mesh(G.lamp,M.bombLamp);lamp.position.y=-6.4;lamp.scale.setScalar(0.8);tilt.add(lamp);
-      return{g:g,tilt:tilt};
-    }),
-    fireball:bd3aPool(function(){
-      const g=new T.Group();
-      const outer=new T.Mesh(G.ball,new T.MeshBasicMaterial(Object.assign({color:0xff7a33,opacity:0.5},add)));g.add(outer);
-      const core=new T.Mesh(G.ball,new T.MeshBasicMaterial(Object.assign({color:0xfff1c8,opacity:0.9},add)));g.add(core);
-      const ring=new T.Mesh(G.ring,new T.MeshBasicMaterial(Object.assign({color:0xffc890,opacity:0.5,side:T.DoubleSide},add)));ring.rotation.x=-1.15;g.add(ring);
-      return{g:g,outer:outer,core:core,ring:ring};
-    })
-  };
+  // Warhead: the hero model's lathe profile, simplified. Nose is +Y; scaled to ~26px long.
+  {
+    const pts=[];
+    for(let i=0;i<=6;i++){const t=i/6;pts.push(new T.Vector2(Math.sin(t*Math.PI/2)*0.98+0.001,4.2-t*1.9));}
+    pts.push(new T.Vector2(1,2.0),new T.Vector2(1,-1.6),new T.Vector2(0.92,-2.0),new T.Vector2(0.55,-3.1),new T.Vector2(0.5,-3.25),new T.Vector2(0.001,-3.25));
+    const g=new T.Group(),spin=new T.Group();g.add(spin);spin.scale.setScalar(3.3);
+    mesh(new T.LatheGeometry(pts,10),M.whMetal,spin);
+    mesh(new T.CylinderGeometry(1.04,1.04,0.95,10,1,true),M.whBand,spin,0,0.95,0);
+    const fins=[];for(let k=0;k<4;k++){const a=k*Math.PI/2+Math.PI/4;fins.push([new T.BoxGeometry(1.25,1.4,0.1),bd3Mat4(T,Math.cos(a)*1.15,-2.5,-Math.sin(a)*1.15,0,a,0)]);}
+    fins.push([new T.CylinderGeometry(1.72,1.72,0.55,12,1,true),bd3Mat4(T,0,-3.0,0)]);
+    mesh(bd3Merge(T,fins),M.whDark,spin);
+    const fl=mesh(new T.ConeGeometry(0.75,1,8,1,true),M.flame,spin);fl.rotation.x=Math.PI;
+    K.warhead={tpl:g,spin:spin,flame:fl};
+  }
+  // Drone: quadcopter. Team colour and the blinking lamp are instance colours.
+  {
+    const g=new T.Group(),tilt=new T.Group();g.add(tilt);tilt.rotation.x=0.55;
+    const body=mesh(new T.OctahedronGeometry(1,0),M.tinted,tilt);body.scale.set(6,4.5,6);body.userData.tint=new T.Color();
+    mesh(bd3Merge(T,[[new T.BoxGeometry(26,1.2,1.6),bd3Mat4(T,0,0,0,0,Math.PI/4,0)],[new T.BoxGeometry(26,1.2,1.6),bd3Mat4(T,0,0,0,0,-Math.PI/4,0)]]),M.droneArm,tilt);
+    const discs=[];for(const[sx,sz]of[[1,1],[1,-1],[-1,1],[-1,-1]])discs.push([new T.CircleGeometry(5.5,14),bd3Mat4(T,sx*9.2,1.6,sz*9.2,-Math.PI/2,0,0)]);
+    const disc=mesh(bd3Merge(T,discs),M.tintAdd,tilt);disc.userData.tint=new T.Color();
+    const blades=[];
+    for(const[sx,sz]of[[1,1],[1,-1],[-1,1],[-1,-1]])blades.push(mesh(new T.BoxGeometry(10,0.4,1.3),M.blade,tilt,sx*9.2,1.6,sz*9.2));
+    const lamp=mesh(new T.SphereGeometry(1.5,6,4),M.tintFlat,tilt,0,-3.2,3.5);lamp.userData.tint=new T.Color();
+    K.drone={tpl:g,tilt:tilt,body:body,disc:disc,blades:blades,lamp:lamp};
+  }
+  // Civilian under a striped parachute (cords are thin merged cylinders).
+  {
+    const g=new T.Group(),person=new T.Group();g.add(person);
+    mesh(new T.SphereGeometry(3.2,8,6),M.skin,person);
+    mesh(bd3Merge(T,[[new T.CylinderGeometry(2.1,2.6,7,6),bd3Mat4(T,0,-6.6,0)],[new T.BoxGeometry(1.4,5,1.4),bd3Mat4(T,-1.2,-12,0)],[new T.BoxGeometry(1.4,5,1.4),bd3Mat4(T,1.2,-12,0)]]),M.suit,person);
+    const armL=mesh(new T.BoxGeometry(1.4,5,1.4),M.suit,person,-3.4,-4.2,0);
+    const armR=mesh(new T.BoxGeometry(1.4,5,1.4),M.suit,person,3.4,-4.2,0);
+    const chute=new T.Group();chute.position.y=11;g.add(chute);
+    const dome=mesh(new T.SphereGeometry(11,14,5,0,Math.PI*2,0,Math.PI/2),M.canopy,chute);dome.scale.y=0.7;
+    const cords=[],up=new T.Vector3(0,1,0);
+    for(let k=0;k<6;k++){
+      const a=k/6*Math.PI*2,p0=new T.Vector3(Math.cos(a)*11,0,Math.sin(a)*11),p1=new T.Vector3(Math.cos(a)*2.2,-12.5,Math.sin(a)*2.2);
+      const dir=p1.clone().sub(p0),len=dir.length(),mid=p0.clone().add(p1).multiplyScalar(0.5);
+      const m=new T.Matrix4().compose(mid,new T.Quaternion().setFromUnitVectors(up,dir.normalize()),new T.Vector3(1,1,1));
+      cords.push([new T.CylinderGeometry(0.22,0.22,len,3,1,true),m]);
+    }
+    mesh(bd3Merge(T,cords),M.cord,chute);
+    K.civilian={tpl:g,person:person,chute:chute,arms:[armL,armR]};
+  }
+  // Player homing missile: points along +X.
+  {
+    const g=new T.Group(),spin=new T.Group();g.add(spin);
+    mesh(new T.CylinderGeometry(2.2,2.2,12,8),M.pmBody,spin,-1,0,0).rotation.z=-Math.PI/2;
+    mesh(new T.ConeGeometry(2.2,5,8),M.pmNose,spin,7.5,0,0).rotation.z=-Math.PI/2;
+    mesh(bd3Merge(T,[[new T.BoxGeometry(3,2.6,0.4),bd3Mat4(T,-6,0,0)],[new T.BoxGeometry(3,0.4,2.6),bd3Mat4(T,-6,0,0)]]),M.pmFin,spin);
+    const fl=mesh(new T.ConeGeometry(0.75,1,8,1,true),M.flame,spin);fl.rotation.z=Math.PI/2;
+    K.pmissile={tpl:g,spin:spin,flame:fl};
+  }
+  // Carpet bomb.
+  {
+    const g=new T.Group(),tilt=new T.Group();g.add(tilt);tilt.rotation.x=0.4;
+    mesh(new T.SphereGeometry(1,10,8),M.bomb,tilt).scale.set(3.6,6.5,3.6);
+    mesh(new T.TorusGeometry(3.7,0.5,4,14),M.bombBand,tilt,0,1,0).rotation.x=Math.PI/2;
+    mesh(bd3Merge(T,[[new T.BoxGeometry(7,3,0.5),bd3Mat4(T,0,7.6,0)],[new T.BoxGeometry(0.5,3,7),bd3Mat4(T,0,7.6,0)]]),M.bombFin,tilt);
+    mesh(new T.SphereGeometry(1.2,6,4),M.bombLamp,tilt,0,-6.4,0);
+    K.bomb={tpl:g,tilt:tilt};
+  }
+  // Fireball: outer glow, white-hot core, tilted shockwave ring. Fading is done by scaling the colour (additive).
+  {
+    const g=new T.Group();
+    const outer=mesh(new T.IcosahedronGeometry(1,1),M.tintAdd,g);outer.userData.tint=new T.Color();
+    const core=mesh(new T.IcosahedronGeometry(1,1),M.tintAdd,g);core.userData.tint=new T.Color();
+    const ring=mesh(new T.RingGeometry(0.86,1,36),M.tintAdd,g);ring.rotation.x=-1.15;ring.userData.tint=new T.Color();
+    K.fireball={tpl:g,outer:outer,core:core,ring:ring};
+  }
+  const caps={warhead:64,drone:24,civilian:24,pmissile:40,bomb:32,fireball:48};
+  bd3a.kinds={};
+  for(const n in K){bd3a.kinds[n]=Object.assign(bd3aKind(T,scene,K[n].tpl,caps[n]),K[n]);}
 }
 
 /* Screen heading of a moving thing, from its trail (screen y points down). Defaults to straight down. */
@@ -1957,88 +2189,89 @@ function bd3ThreatOver(m){
 }
 
 function bd3WeaponsUnder(){
-  for(const m of S.pMissiles){
-    ctx.save();
-    for(const s of m.smoke){
-      if(s.life<=0)continue;
-      ctx.globalAlpha=Math.min(0.45,s.life*0.5);
-      ctx.fillStyle='rgb(150,150,150)';
-      ctx.beginPath();ctx.arc(s.x,s.y,s.r,0,Math.PI*2);ctx.fill();
+  if(S.pMissiles.length){
+    ctx.fillStyle='rgb(150,150,150)';
+    for(const m of S.pMissiles){
+      for(const s of m.smoke){
+        if(s.life<=0)continue;
+        ctx.globalAlpha=Math.min(0.45,s.life*0.5);
+        ctx.beginPath();ctx.arc(s.x,s.y,s.r,0,Math.PI*2);ctx.fill();
+      }
     }
-    ctx.restore();
-    fxGlow(m.x-Math.cos(m.ang)*7,m.y-Math.sin(m.ang)*7,16,'255,170,80',0.6);
+    ctx.globalAlpha=1;
+    for(const m of S.pMissiles)fxGlow(m.x-Math.cos(m.ang)*7,m.y-Math.sin(m.ang)*7,16,'255,170,80',0.6);
   }
   for(const b of S.bombs){if(b.t>=b.delay)fxGlow(b.x,b.y,12,'255,205,90',0.4);}
 }
 
-/* Draws every actor in 3D. Returns false if it could not (caller then draws the 2D bodies). */
-function bd3DrawActors(){
-  if(bd3a.failed||!bd3.cam)return false;
-  const r=window.__LLM2WMD_BD3R;
-  if(!r)return false;
+/* Pose every actor into the instanced meshes. Returns false if 3D actors are unavailable. */
+function bd3aSync(){
+  if(bd3a.failed||!bd3a.kinds)return false;
   try{
-    if(!bd3a.scene)bd3aBuild();
-    const P=bd3a.pools,M=bd3a.M,t=bd3.t,X=function(x){return x-W/2;},Y=function(y){return H/2-y;};
+    const K=bd3a.kinds,CL=bd3a.col,t=bd3.t,hw=W/2,hh=H/2;
+    for(const n in K)bd3aBegin(K[n]);
     for(const m of S.missiles){
       if(m.type==='civilian'){
-        const c=bd3aTake(P.civilian),open=!!m.parachuteOpen;
-        c.g.position.set(X(m.x),Y(m.y),0);
+        const c=K.civilian,open=!!m.parachuteOpen;
+        c.tpl.position.set(m.x-hw,hh-m.y,0);
         c.chute.visible=open;
-        if(open){c.g.rotation.z=Math.sin(t*0.003+m.id)*0.12;c.person.rotation.z=0;c.arms[0].rotation.z=-2.7;c.arms[1].rotation.z=2.7;}
-        else{c.g.rotation.z=0;c.person.rotation.z=Math.sin(t*0.01+m.id)*0.5;c.arms[0].rotation.z=-1.2+Math.sin(t*0.03+m.id);c.arms[1].rotation.z=1.2-Math.sin(t*0.03+m.id);}
-        c.g.rotation.y=Math.sin(t*0.0013+m.id)*0.5;
+        if(open){c.tpl.rotation.set(0,Math.sin(t*0.0013+m.id)*0.5,Math.sin(t*0.003+m.id)*0.12);c.person.rotation.z=0;c.arms[0].rotation.z=-2.7;c.arms[1].rotation.z=2.7;}
+        else{c.tpl.rotation.set(0,Math.sin(t*0.0013+m.id)*0.5,0);c.person.rotation.z=Math.sin(t*0.01+m.id)*0.5;c.arms[0].rotation.z=-1.2+Math.sin(t*0.03+m.id);c.arms[1].rotation.z=1.2-Math.sin(t*0.03+m.id);}
+        bd3aEmit(c);
       }else if(m.type==='drone'){
-        const d=bd3aTake(P.drone),team=m.team==='friendly'?'friendly':'hostile';
-        d.g.position.set(X(m.x),Y(m.y)+2,0);
-        d.body.material=M.droneBody[team];
-        const hd=bd3aHeading(m),lean=Math.max(-0.35,Math.min(0.35,Math.cos(hd)*(m.trail&&m.trail.length?0.35:0)));
-        d.g.rotation.z=d.g.rotation.z*0.85-lean*0.15;
+        const d=K.drone,fr=m.team==='friendly';
+        d.tpl.position.set(m.x-hw,hh-m.y+2,0);
+        const lean=m.trail&&m.trail.length?Math.max(-0.35,Math.min(0.35,Math.cos(bd3aHeading(m))*0.35)):0;
+        m.bd3lean=(m.bd3lean||0)*0.85-lean*0.15;
+        d.tpl.rotation.set(0,0,m.bd3lean);
         d.tilt.rotation.y=t*0.0008+m.id;
-        for(let k=0;k<4;k++){const ro=d.rotors[k];ro.disc.material=M.disc[team];ro.r.children[1].rotation.y=t*(k%2?0.06:-0.06);}
-        const blink=team==='hostile'?(Math.sin(S.tick*0.02+m.id)>0):true;
-        d.lamp.material=blink?M.lampOn[team]:M.lampOff;
+        for(let k=0;k<4;k++)d.blades[k].rotation.y=t*(k%2?0.06:-0.06);
+        d.body.userData.tint.copy(fr?CL.friendly:CL.hostile);
+        d.disc.userData.tint.copy(fr?CL.discF:CL.discH);
+        d.lamp.userData.tint.copy(fr?CL.lampF:(Math.sin(S.tick*0.02+m.id)>0?CL.lampH:CL.lampOff));
+        bd3aEmit(d);
       }else{
-        const w=bd3aTake(P.warhead),hd=bd3aHeading(m);
-        const dx=Math.cos(hd),dy=-Math.sin(hd);
-        w.g.position.set(X(m.x)+dx*3,Y(m.y)+dy*3,0);
-        w.g.rotation.z=Math.atan2(dy,dx)-Math.PI/2;
+        const w=K.warhead,hd=bd3aHeading(m),dx=Math.cos(hd),dy=-Math.sin(hd);
+        w.tpl.position.set(m.x-hw+dx*3,hh-m.y+dy*3,0);
+        w.tpl.rotation.set(0,0,Math.atan2(dy,dx)-Math.PI/2);
         w.spin.rotation.y=t*0.004+m.id;
         const fl=1.6+Math.random()*1.4;
         w.flame.scale.set(1,fl,1);w.flame.position.y=-3.25-fl/2;
+        bd3aEmit(w);
       }
     }
     for(const m of S.pMissiles){
-      const p=bd3aTake(P.pmissile);
-      p.g.position.set(X(m.x),Y(m.y),0);
-      p.g.rotation.z=-m.ang;
+      const p=K.pmissile;
+      p.tpl.position.set(m.x-hw,hh-m.y,0);
+      p.tpl.rotation.set(0,0,-m.ang);
       p.spin.rotation.x=t*0.012;
       const fl=4+Math.random()*4;
       p.flame.scale.set(2.6,fl,2.6);p.flame.position.x=-7-fl/2;
+      bd3aEmit(p);
     }
     for(const b of S.bombs){
       if(b.t<b.delay)continue;
-      const o=bd3aTake(P.bomb);
-      o.g.position.set(X(b.x),Y(b.y),0);
-      o.g.rotation.z=Math.sin(t*0.02+(b.i||0))*0.12;
+      const o=K.bomb;
+      o.tpl.position.set(b.x-hw,hh-b.y,0);
+      o.tpl.rotation.set(0,0,Math.sin(t*0.02+(b.i||0))*0.12);
       o.tilt.rotation.y=t*0.004+(b.i||0);
+      bd3aEmit(o);
     }
+    const f=K.fireball;
     for(const e of S.explosions){
       const a=Math.max(0,e.life);
       if(a<=0.02)continue;
-      const f=bd3aTake(P.fireball);
-      f.g.position.set(X(e.x),Y(e.y),0);
-      f.outer.material.color.set(e.color||'#ff7a33');
-      f.outer.material.opacity=a*0.45;
+      f.tpl.position.set(e.x-hw,hh-e.y,0);
+      f.outer.userData.tint.set(e.color||'#ff7a33').multiplyScalar(a*0.45);
       f.outer.scale.setScalar(Math.max(2,e.r*0.72));
       f.outer.rotation.set(t*0.002,t*0.003,0);
-      f.core.material.opacity=a*0.85;
+      f.core.userData.tint.copy(CL.core).multiplyScalar(a*0.85);
       f.core.scale.setScalar(Math.max(1.5,e.r*0.36*(0.35+a*0.65)));
-      f.ring.material.opacity=a*0.5;
+      f.ring.userData.tint.copy(CL.ring).multiplyScalar(a*0.5);
       f.ring.scale.setScalar(Math.max(3,e.r*1.45));
+      bd3aEmit(f);
     }
-    for(const k in P)bd3aHideRest(P[k]);
-    r.render(bd3a.scene,bd3.cam);
-    ctx.drawImage(r.domElement,0,0,W,H);
+    for(const n in K)bd3aEnd(K[n]);
     return true;
   }catch(e){
     bd3a.failed=true;
@@ -2110,7 +2343,7 @@ function bd3CineCamera(cam,sx,cy){
   cam.fov=fov;
   cam.position.set(px,py,dist);
   cam.rotation.set(pitch,0,0);
-  cam.setViewOffset(W,H,-px,py,W,H);
+  cam.setViewOffset(W,H,-px-bd3.shakeX,py-bd3.shakeY,W,H);
 }
 
 /* Lumpy sphere for smoke: displacement is a function of position, so shared edges stay sealed. */
@@ -2125,25 +2358,31 @@ function bd3Lumpy(T,detail,amt){
   return geo;
 }
 
+/* Built (hidden) with the city, so its shaders are compiled up front and the launch never stalls. */
+function bd3NukeBuild(T,scene){
+  const g=new T.Group();g.visible=false;scene.add(g);
+  const add={transparent:true,depthWrite:false,blending:T.AdditiveBlending};
+  const smokeGeo=bd3Lumpy(T,2,0.16);
+  const fire=new T.Mesh(bd3Lumpy(T,2,0.08),new T.MeshBasicMaterial(Object.assign({color:0xffffff,opacity:1},add)));g.add(fire);
+  const cap=new T.Mesh(smokeGeo,new T.MeshLambertMaterial({color:0x6a5446,emissive:0xff6a20,transparent:true,opacity:0}));g.add(cap);
+  const capTop=new T.Mesh(smokeGeo,cap.material);g.add(capTop);
+  const roll=new T.Mesh(new T.TorusGeometry(1,0.42,10,28),cap.material);roll.rotation.x=Math.PI/2;g.add(roll);
+  const stemFire=new T.Mesh(new T.CylinderGeometry(0.55,1,1,16,1,true),new T.MeshBasicMaterial(Object.assign({color:0xffb050,opacity:0.9,side:T.DoubleSide},add)));g.add(stemFire);
+  const stem=new T.Mesh(new T.CylinderGeometry(0.5,0.95,1,16,4,true),new T.MeshLambertMaterial({color:0x5a4a3e,emissive:0x2a1004,transparent:true,opacity:0,side:T.DoubleSide}));g.add(stem);
+  const shock=new T.Mesh(new T.RingGeometry(0.92,1,64),new T.MeshBasicMaterial(Object.assign({color:0xfff0d0,opacity:1,side:T.DoubleSide},add)));shock.rotation.x=-Math.PI/2;shock.position.y=2;g.add(shock);
+  const dust=new T.Mesh(new T.TorusGeometry(1,0.35,8,32),new T.MeshLambertMaterial({color:0x3e342a,transparent:true,opacity:0}));dust.rotation.x=Math.PI/2;g.add(dust);
+  const light=new T.PointLight(0xff8a40,0,H*4,1.4);scene.add(light); // at the root, always present: no shader recompile
+  bd3.nukeParts={g:g,fire:fire,cap:cap,capTop:capTop,roll:roll,stemFire:stemFire,stem:stem,shock:shock,dust:dust,light:light};
+}
+
 function bd3NukeStart(reason){
-  if(bd3.state!=='ready'||!bd3.scene||bd3c.nuke)return;
-  const T=window.THREE,sc=bd3.scene;
+  if(bd3.state!=='ready'||!bd3.scene||!bd3.nukeParts||bd3c.nuke)return;
   const melt=reason==='meltdown'&&S.reactorBuilt;
   const gx=melt?getReactorPosition().x-W/2:(Math.random()-0.5)*W*0.35;
   const gz=melt?-40:-200;
-  const g=new T.Group();g.position.set(gx,-H/2,gz);sc.add(g);
-  const add={transparent:true,depthWrite:false,blending:T.AdditiveBlending};
-  const smokeGeo=bd3Lumpy(T,3,0.16);
-  const fire=new T.Mesh(bd3Lumpy(T,3,0.08),new T.MeshBasicMaterial(Object.assign({color:0xffffff,opacity:1},add)));g.add(fire);
-  const cap=new T.Mesh(smokeGeo,new T.MeshLambertMaterial({color:0x6a5446,emissive:0xff6a20,transparent:true,opacity:0}));g.add(cap);
-  const capTop=new T.Mesh(smokeGeo,cap.material);g.add(capTop);
-  const roll=new T.Mesh(new T.TorusGeometry(1,0.42,12,36),cap.material);roll.rotation.x=Math.PI/2;g.add(roll);
-  const stemFire=new T.Mesh(new T.CylinderGeometry(0.55,1,1,20,1,true),new T.MeshBasicMaterial(Object.assign({color:0xffb050,opacity:0.9,side:T.DoubleSide},add)));g.add(stemFire);
-  const stem=new T.Mesh(new T.CylinderGeometry(0.5,0.95,1,20,6,true),new T.MeshLambertMaterial({color:0x5a4a3e,emissive:0x2a1004,transparent:true,opacity:0,side:T.DoubleSide}));g.add(stem);
-  const shock=new T.Mesh(new T.RingGeometry(0.92,1,72),new T.MeshBasicMaterial(Object.assign({color:0xfff0d0,opacity:1,side:T.DoubleSide},add)));shock.rotation.x=-Math.PI/2;shock.position.y=2;g.add(shock);
-  const dust=new T.Mesh(new T.TorusGeometry(1,0.35,10,40),new T.MeshLambertMaterial({color:0x3e342a,transparent:true,opacity:0}));dust.rotation.x=Math.PI/2;g.add(dust);
-  const light=new T.PointLight(0xff8a40,3.2,H*4,1.4);g.add(light);
-  bd3c.nuke={t0:bd3.t,g:g,gx:gx,gz:gz,fire:fire,cap:cap,capTop:capTop,roll:roll,stemFire:stemFire,stem:stem,shock:shock,dust:dust,light:light};
+  const n=bd3.nukeParts;
+  n.g.position.set(gx,-H/2,gz);n.g.visible=true;
+  bd3c.nuke=Object.assign({t0:bd3.t,gx:gx,gz:gz},n);
   // The grid goes down with the flash: dim every building's walls (the city is rebuilt for the next run).
   for(const f of bd3.flick)f.m.color.multiplyScalar(0.3);
 }
@@ -2184,19 +2423,21 @@ function bd3CineUpdate(){
   n.shock.scale.setScalar(Math.max(1,sr));n.shock.material.opacity=Math.max(0,1-e/1600);
   n.dust.material.opacity=0.85*bd3Ease((e-150)/900);
   n.dust.scale.set(R*0.9+e*0.06,R*0.9+e*0.06,R*0.7);n.dust.position.y=R*0.15;
-  n.light.position.y=rise;n.light.intensity=3.2*Math.max(0.3,1-e/2600);
+  n.light.position.set(n.gx,-H/2+rise,n.gz);n.light.intensity=3.2*Math.max(0.3,1-e/2600);
   // The shockwave flattens the front row as it passes.
   for(const f of bd3.front){
     if(f.nuked)continue;
-    const dx=f.b.position.x-n.gx;
+    const dx=f.wx-n.gx;
     if(sr<Math.hypot(dx,n.gz))continue;
-    f.nuked=true;f.dmg=1;f.tm=0;f.dir=dx<0?-1:1;f.b.material=bd3.ruinMats;
+    f.nuked=true;f.dmg=1;f.tm=0;f.dir=dx<0?-1:1;
     bd3Debris(f,3);
   }
 }
 function loop(ts){if(!S.running){if(GameRuntime.renderer.frame)GameRuntime.renderer.frame();else draw();return;}
+/* 120Hz phones: draw at most ~100fps (every other refresh), which halves the work with no visible loss. */
+if(ts-bd3Q.lastFrame<9.5){requestAnimationFrame(loop);return;}bd3Q.lastFrame=ts;
 const dt=Math.min(50,ts-lastTs||16);lastTs=ts;if(GameRuntime.engine.step)GameRuntime.engine.step(dt);else{if(!S.paused&&!S.over)update(dt);else reconcileHudState();}
-if(GameRuntime.renderer.frame)GameRuntime.renderer.frame();else draw();if(S.running)requestAnimationFrame(loop);}
+if(GameRuntime.renderer.frame)GameRuntime.renderer.frame();else draw();bd3QMeasure(ts);if(S.running)requestAnimationFrame(loop);}
 function setPointerFromEvent(clientX,clientY){const rect=canvas.getBoundingClientRect();pointerX=Math.max(0,Math.min(W,clientX-rect.left));pointerY=Math.max(0,Math.min(H,clientY-rect.top));return{x:pointerX,y:pointerY};}
 canvas.addEventListener('mousemove',e=>setPointerFromEvent(e.clientX,e.clientY));canvas.addEventListener('click',e=>{ensureAudio();const p=setPointerFromEvent(e.clientX,e.clientY);fireAt(p.x,p.y);},{passive:true});canvas.addEventListener('touchstart',e=>{ensureAudio();e.preventDefault();for(const t of e.changedTouches){const p=setPointerFromEvent(t.clientX,t.clientY);fireAt(p.x,p.y);}},{passive:false});document.addEventListener('keydown',e=>{if(e.code==='Space'){e.preventDefault();if(S&&S.running&&!S.paused&&!S.over)fireAt(pointerX,pointerY);}},{passive:false});root.getElementById('restartBtn').addEventListener('click',()=>{ensureAudio();resultOverlay.classList.add('hidden');if(GameRuntime.engine.begin)GameRuntime.engine.begin();else begin();});var exitTestBtn=root.getElementById('exitTestBtn');if(exitTestBtn){var closeWithCert=function(e){if(e&&e.preventDefault)e.preventDefault();var certData=S._lastCertData||buildCertData('overwhelmed');if(typeof saveCertRun==='function'&&certData)saveCertRun(certData);window.__llm2wmd_pendingCert=certData;if(window.__LLM2WMD_CLOSE_GAME)window.__LLM2WMD_CLOSE_GAME();window.setTimeout(function(){switchTab('contents',document.getElementById('tab-contents'));window.setTimeout(function(){if(typeof openQualRoom==='function')openQualRoom();window.setTimeout(function(){if(typeof renderQualRoom==='function')renderQualRoom();if(typeof highlightQualCert==='function'&&certData)highlightQualCert(certData.id);window.setTimeout(function(){var issuedCert=(typeof certDataFromRecord==='function'&&certData&&certData.id)?certDataFromRecord(certData.id):certData;if(issuedCert)issuedCert.earned=true;if(typeof openQualCertViewer==='function'&&issuedCert)openQualCertViewer(issuedCert);},240);},260);},180);},90);};exitTestBtn.addEventListener('click',closeWithCert);exitTestBtn.addEventListener('touchstart',function(e){e.preventDefault();closeWithCert(e);},{passive:false});}const pauseBtn=root.getElementById('pauseBtn');if(pauseBtn){pauseBtn.addEventListener('click',openPauseOverlay);pauseBtn.addEventListener('touchstart',function(e){e.preventDefault();openPauseOverlay();},{passive:false});pauseBtn.addEventListener('pointerdown',function(e){e.preventDefault();openPauseOverlay();});}
 const pauseContinueBtn=root.getElementById('pauseContinue');const pauseQuitBtn=root.getElementById('pauseQuit');if(pauseContinueBtn){pauseContinueBtn.addEventListener('click',()=>closePauseOverlay(true));pauseContinueBtn.addEventListener('touchstart',function(e){e.preventDefault();closePauseOverlay(true);},{passive:false});}

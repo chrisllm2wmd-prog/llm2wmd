@@ -62,7 +62,7 @@ function bd3CineCamera(cam,sx,cy){
   cam.fov=fov;
   cam.position.set(px,py,dist);
   cam.rotation.set(pitch,0,0);
-  cam.setViewOffset(W,H,-px,py,W,H);
+  cam.setViewOffset(W,H,-px-bd3.shakeX,py-bd3.shakeY,W,H);
 }
 
 /* Lumpy sphere for smoke: displacement is a function of position, so shared edges stay sealed. */
@@ -77,25 +77,31 @@ function bd3Lumpy(T,detail,amt){
   return geo;
 }
 
+/* Built (hidden) with the city, so its shaders are compiled up front and the launch never stalls. */
+function bd3NukeBuild(T,scene){
+  const g=new T.Group();g.visible=false;scene.add(g);
+  const add={transparent:true,depthWrite:false,blending:T.AdditiveBlending};
+  const smokeGeo=bd3Lumpy(T,2,0.16);
+  const fire=new T.Mesh(bd3Lumpy(T,2,0.08),new T.MeshBasicMaterial(Object.assign({color:0xffffff,opacity:1},add)));g.add(fire);
+  const cap=new T.Mesh(smokeGeo,new T.MeshLambertMaterial({color:0x6a5446,emissive:0xff6a20,transparent:true,opacity:0}));g.add(cap);
+  const capTop=new T.Mesh(smokeGeo,cap.material);g.add(capTop);
+  const roll=new T.Mesh(new T.TorusGeometry(1,0.42,10,28),cap.material);roll.rotation.x=Math.PI/2;g.add(roll);
+  const stemFire=new T.Mesh(new T.CylinderGeometry(0.55,1,1,16,1,true),new T.MeshBasicMaterial(Object.assign({color:0xffb050,opacity:0.9,side:T.DoubleSide},add)));g.add(stemFire);
+  const stem=new T.Mesh(new T.CylinderGeometry(0.5,0.95,1,16,4,true),new T.MeshLambertMaterial({color:0x5a4a3e,emissive:0x2a1004,transparent:true,opacity:0,side:T.DoubleSide}));g.add(stem);
+  const shock=new T.Mesh(new T.RingGeometry(0.92,1,64),new T.MeshBasicMaterial(Object.assign({color:0xfff0d0,opacity:1,side:T.DoubleSide},add)));shock.rotation.x=-Math.PI/2;shock.position.y=2;g.add(shock);
+  const dust=new T.Mesh(new T.TorusGeometry(1,0.35,8,32),new T.MeshLambertMaterial({color:0x3e342a,transparent:true,opacity:0}));dust.rotation.x=Math.PI/2;g.add(dust);
+  const light=new T.PointLight(0xff8a40,0,H*4,1.4);scene.add(light); // at the root, always present: no shader recompile
+  bd3.nukeParts={g:g,fire:fire,cap:cap,capTop:capTop,roll:roll,stemFire:stemFire,stem:stem,shock:shock,dust:dust,light:light};
+}
+
 function bd3NukeStart(reason){
-  if(bd3.state!=='ready'||!bd3.scene||bd3c.nuke)return;
-  const T=window.THREE,sc=bd3.scene;
+  if(bd3.state!=='ready'||!bd3.scene||!bd3.nukeParts||bd3c.nuke)return;
   const melt=reason==='meltdown'&&S.reactorBuilt;
   const gx=melt?getReactorPosition().x-W/2:(Math.random()-0.5)*W*0.35;
   const gz=melt?-40:-200;
-  const g=new T.Group();g.position.set(gx,-H/2,gz);sc.add(g);
-  const add={transparent:true,depthWrite:false,blending:T.AdditiveBlending};
-  const smokeGeo=bd3Lumpy(T,3,0.16);
-  const fire=new T.Mesh(bd3Lumpy(T,3,0.08),new T.MeshBasicMaterial(Object.assign({color:0xffffff,opacity:1},add)));g.add(fire);
-  const cap=new T.Mesh(smokeGeo,new T.MeshLambertMaterial({color:0x6a5446,emissive:0xff6a20,transparent:true,opacity:0}));g.add(cap);
-  const capTop=new T.Mesh(smokeGeo,cap.material);g.add(capTop);
-  const roll=new T.Mesh(new T.TorusGeometry(1,0.42,12,36),cap.material);roll.rotation.x=Math.PI/2;g.add(roll);
-  const stemFire=new T.Mesh(new T.CylinderGeometry(0.55,1,1,20,1,true),new T.MeshBasicMaterial(Object.assign({color:0xffb050,opacity:0.9,side:T.DoubleSide},add)));g.add(stemFire);
-  const stem=new T.Mesh(new T.CylinderGeometry(0.5,0.95,1,20,6,true),new T.MeshLambertMaterial({color:0x5a4a3e,emissive:0x2a1004,transparent:true,opacity:0,side:T.DoubleSide}));g.add(stem);
-  const shock=new T.Mesh(new T.RingGeometry(0.92,1,72),new T.MeshBasicMaterial(Object.assign({color:0xfff0d0,opacity:1,side:T.DoubleSide},add)));shock.rotation.x=-Math.PI/2;shock.position.y=2;g.add(shock);
-  const dust=new T.Mesh(new T.TorusGeometry(1,0.35,10,40),new T.MeshLambertMaterial({color:0x3e342a,transparent:true,opacity:0}));dust.rotation.x=Math.PI/2;g.add(dust);
-  const light=new T.PointLight(0xff8a40,3.2,H*4,1.4);g.add(light);
-  bd3c.nuke={t0:bd3.t,g:g,gx:gx,gz:gz,fire:fire,cap:cap,capTop:capTop,roll:roll,stemFire:stemFire,stem:stem,shock:shock,dust:dust,light:light};
+  const n=bd3.nukeParts;
+  n.g.position.set(gx,-H/2,gz);n.g.visible=true;
+  bd3c.nuke=Object.assign({t0:bd3.t,gx:gx,gz:gz},n);
   // The grid goes down with the flash: dim every building's walls (the city is rebuilt for the next run).
   for(const f of bd3.flick)f.m.color.multiplyScalar(0.3);
 }
@@ -136,13 +142,13 @@ function bd3CineUpdate(){
   n.shock.scale.setScalar(Math.max(1,sr));n.shock.material.opacity=Math.max(0,1-e/1600);
   n.dust.material.opacity=0.85*bd3Ease((e-150)/900);
   n.dust.scale.set(R*0.9+e*0.06,R*0.9+e*0.06,R*0.7);n.dust.position.y=R*0.15;
-  n.light.position.y=rise;n.light.intensity=3.2*Math.max(0.3,1-e/2600);
+  n.light.position.set(n.gx,-H/2+rise,n.gz);n.light.intensity=3.2*Math.max(0.3,1-e/2600);
   // The shockwave flattens the front row as it passes.
   for(const f of bd3.front){
     if(f.nuked)continue;
-    const dx=f.b.position.x-n.gx;
+    const dx=f.wx-n.gx;
     if(sr<Math.hypot(dx,n.gz))continue;
-    f.nuked=true;f.dmg=1;f.tm=0;f.dir=dx<0?-1:1;f.b.material=bd3.ruinMats;
+    f.nuked=true;f.dmg=1;f.tm=0;f.dir=dx<0?-1:1;
     bd3Debris(f,3);
   }
 }

@@ -8,6 +8,7 @@ const fxSprites={};
 let fxBg=null;
 let fxBgKey='';
 let fxLastT=0;
+let fxPausedKey='';
 
 function fxRgb(hex){const n=parseInt(String(hex).slice(1),16);return((n>>16)&255)+','+((n>>8)&255)+','+(n&255);}
 function fxSprite(rgb){
@@ -25,11 +26,14 @@ function fxSprite(rgb){
   return c;
 }
 function fxGlow(x,y,r,rgb,a){
-  ctx.save();
+  /* no save()/restore(): just set and reset the two properties (much cheaper, it runs dozens of times a frame) */
+  if(a<=0.004||x+r<0||x-r>W||y+r<0||y-r>H)return;
+  const op=ctx.globalCompositeOperation,al=ctx.globalAlpha;
   ctx.globalCompositeOperation='lighter';
   ctx.globalAlpha=a;
   ctx.drawImage(fxSprite(rgb),x-r,y-r,r*2,r*2);
-  ctx.restore();
+  ctx.globalCompositeOperation=op;
+  ctx.globalAlpha=al;
 }
 function fxSpawnBurst(x,y,color,power){
   const rgb=fxRgb(color);
@@ -314,7 +318,7 @@ function drawReactorHealth(){
 }
 
 function fxBackground(){
-  const dpr=Math.min(window.devicePixelRatio||1,2);
+  const dpr=bd3Dpr2d();
   const key=W+'x'+H+'@'+dpr;
   if(fxBg&&fxBgKey===key)return fxBg;
   const c=document.createElement('canvas');
@@ -360,13 +364,15 @@ function fxBackground(){
   return c;
 }
 
-function drawGrid(){
-  ctx.drawImage(fxBackground(),0,0,W,H);
+function drawGrid(skyIsLayer){
+  /* With the 3D layer the sky is that layer's CSS background, so it is not repainted here; stars stay above the city. */
+  if(!skyIsLayer)ctx.drawImage(fxBackground(),0,0,W,H);
   ctx.fillStyle='rgba(150,255,170,0.5)';
   for(let i=0;i<34;i++){
     const sp=0.006+(i%5)*0.003;
     const x=(i*97.31)%W;
     const y=((i*53.7)+S.tick*sp)%H;
+    if(skyIsLayer&&y>H*0.5)continue;
     ctx.globalAlpha=0.08+((i*7)%5)*0.04;
     ctx.fillRect(x,y,1.4,1.4);
   }
@@ -677,13 +683,21 @@ function draw(){
   const frameDt=fxLastT?Math.min(50,now-fxLastT):16;
   fxLastT=now;
   fxFrameDt=S.paused?0:frameDt;
+  /* Paused (a choice or alert is up): nothing moves, so after one frame stop redrawing until the pointer moves or it resumes. */
+  const pausedKey=(S.paused&&!S.over&&bd3.layer)?(W+'x'+H+':'+pointerX+','+pointerY):'';
+  if(pausedKey&&pausedKey===fxPausedKey)return;
+  fxPausedKey=pausedKey;
   if(!S.paused)fxStepParticles(frameDt);
+  if(bd3.layer){ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,canvas.width,canvas.height);ctx.restore();}
   ctx.save();
+  let shx=0,shy=0;
   if(S.shake>0){
-    ctx.translate((Math.random()-0.5)*S.shake,(Math.random()-0.5)*S.shake);
+    shx=(Math.random()-0.5)*S.shake;shy=(Math.random()-0.5)*S.shake;
+    ctx.translate(shx,shy);
     S.shake*=0.84;
   }
-  drawGrid();
+  bd3.shakeX=shx;bd3.shakeY=shy;
+  drawGrid(bd3.layer);
   const bd3On=bd3Draw(fxFrameDt);
   drawWaveBanner();
   if(S.strikeWave){
@@ -711,15 +725,14 @@ function draw(){
     ctx.beginPath();ctx.arc(e.x,e.y,e.r*0.62,0,Math.PI*2);ctx.stroke();
     ctx.restore();
   }
+  /* 3D actors were already rendered by bd3Draw (on the layer below); here only their 2D trails, glows and labels. */
   let act3=false;
-  if(bd3On){
-    if(bd3CineHideActors())act3=true;  /* nuke cutscene: the sky has been cleared */
-    else{
-      for(const m of S.missiles)bd3ThreatUnder(m);
-      bd3WeaponsUnder();
-      act3=bd3DrawActors();
-      if(act3)for(const m of S.missiles){bd3ThreatOver(m);drawLockBox(m);}
-    }
+  if(bd3On&&bd3CineHideActors())act3=true;  /* nuke cutscene: the sky has been cleared */
+  else if(bd3On&&bd3.actorsOn){
+    act3=true;
+    for(const m of S.missiles)bd3ThreatUnder(m);
+    bd3WeaponsUnder();
+    for(const m of S.missiles){bd3ThreatOver(m);drawLockBox(m);}
   }
   if(!act3)for(const m of S.missiles){drawThreat(m);drawLockBox(m);}
   const cineHide=bd3On&&bd3CineHideActors();
