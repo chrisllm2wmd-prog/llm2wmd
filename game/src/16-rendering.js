@@ -384,7 +384,8 @@ function drawGrid(){
   ctx.restore();
 }
 
-function drawCity(){
+function drawCity(groundOnly){
+  if(groundOnly){drawGround();return;}
   const blocks=[[0,32,26],[32,18,22],[58,36,18],[80,22,22],[106,40,16],[126,23,22],[154,30,28],[188,18,20],[212,30,22],[238,36,20],[264,24,26],[296,32,18],[318,16,20],[342,28,22],[366,23,26],[396,34,18],[418,22,20],[442,30,28],[474,24,24],[504,34,22],[532,18,24],[560,26,20]];
   const scale=2;
   ctx.fillStyle='#071309';
@@ -414,6 +415,10 @@ function drawCity(){
       }
     }
   }
+  drawGround();
+}
+
+function drawGround(){
   const ground=ctx.createLinearGradient(0,H-8,0,H);
   ground.addColorStop(0,'#14341a');
   ground.addColorStop(1,'#08140a');
@@ -673,6 +678,7 @@ function draw(){
     S.shake*=0.84;
   }
   drawGrid();
+  const bd3On=bd3Draw(fxFrameDt);
   drawWaveBanner();
   if(S.strikeWave){
     ctx.save();
@@ -707,7 +713,7 @@ function draw(){
   drawBullets(S.friendlyDroneBullets,'#7dffb2');
   drawWeapons();
   fxDrawParticles();
-  for(const g of S.gpuStations.slice(0,18)){
+  if(!bd3On)for(const g of S.gpuStations.slice(0,18)){
     const x=g.x;
     fxGlow(x,H-55,20,'51,204,255',0.28);
     const mod=ctx.createLinearGradient(0,H-62,0,H-51);
@@ -739,14 +745,16 @@ function draw(){
       ctx.fillRect(x+60,H-96+r*7,3,4);
     }
   };
-  if(!S.reactorBuilt){
+  if(bd3On){
+    /* 3D backdrop already drew the racks and reactor. */
+  }else if(!S.reactorBuilt){
     for(let i=0;i<Math.min(S.dcs,6);i++)drawRack(W-78-i*84);
   }else{
     const dcXs=[W*0.14,W*0.30,W*0.62,W*0.78];
     for(let i=0;i<dcXs.length;i++)drawRack(dcXs[i]-35);
     drawReactor();
   }
-  drawCity();
+  drawCity(bd3On);
   drawReactorHealth();
   drawCrosshair();
   if(S.strikeFlash>0){
