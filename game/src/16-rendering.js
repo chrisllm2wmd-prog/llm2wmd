@@ -483,6 +483,23 @@ function fxSayLabel(text,x,y,civilian){
   ctx.restore();
 }
 
+/* Health pips and the friendly drone's speech label (shared by the 2D and 3D drone drawing). */
+function drawDroneExtras(m){
+  const friendly=m.team==='friendly';
+  if((m.maxHp||1)>1){
+    const pips=m.maxHp||3,pw=5,gap=2;
+    const total=pips*pw+(pips-1)*gap;
+    const bx=m.x-total/2,by=m.y-19;
+    ctx.fillStyle='rgba(6,8,10,0.85)';
+    ctx.fillRect(bx-2,by-2,total+4,7);
+    for(let i=0;i<pips;i++){
+      ctx.fillStyle=i<m.hp?(m.hp>=3?'#6dff8a':m.hp===2?'#ffd166':'#ff5a5a'):(friendly?'rgba(20,80,40,0.6)':'rgba(90,20,25,0.6)');
+      ctx.fillRect(bx+i*(pw+gap),by,pw,3);
+    }
+  }
+  if(friendly&&m.sayText)fxSayLabel(m.sayText,m.x,m.y-32,false);
+}
+
 function drawThreat(m){
   if(m.type==='civilian'){
     fxTrail(m,'200,200,210',5);
@@ -540,18 +557,7 @@ function drawThreat(m){
       ctx.beginPath();ctx.arc(m.x,m.y,1.4,0,Math.PI*2);ctx.fill();
     }
     ctx.restore();
-    if((m.maxHp||1)>1){
-      const pips=m.maxHp||3,pw=5,gap=2;
-      const total=pips*pw+(pips-1)*gap;
-      const bx=m.x-total/2,by=m.y-19;
-      ctx.fillStyle='rgba(6,8,10,0.85)';
-      ctx.fillRect(bx-2,by-2,total+4,7);
-      for(let i=0;i<pips;i++){
-        ctx.fillStyle=i<m.hp?(m.hp>=3?'#6dff8a':m.hp===2?'#ffd166':'#ff5a5a'):(friendly?'rgba(20,80,40,0.6)':'rgba(90,20,25,0.6)');
-        ctx.fillRect(bx+i*(pw+gap),by,pw,3);
-      }
-    }
-    if(friendly&&m.sayText)fxSayLabel(m.sayText,m.x,m.y-32,false);
+    drawDroneExtras(m);
     return;
   }
   fxTrail(m,'255,120,50',8);
@@ -705,13 +711,20 @@ function draw(){
     ctx.beginPath();ctx.arc(e.x,e.y,e.r*0.62,0,Math.PI*2);ctx.stroke();
     ctx.restore();
   }
-  for(const m of S.missiles){drawThreat(m);drawLockBox(m);}
+  let act3=false;
+  if(bd3On){
+    for(const m of S.missiles)bd3ThreatUnder(m);
+    bd3WeaponsUnder();
+    act3=bd3DrawActors();
+    if(act3)for(const m of S.missiles){bd3ThreatOver(m);drawLockBox(m);}
+  }
+  if(!act3)for(const m of S.missiles){drawThreat(m);drawLockBox(m);}
   drawBullets(S.bullets,'#55ff55');
   drawBullets(S.gpuBullets,'#33ccff');
   drawBullets(S.dcBullets,'#ffb347');
   drawBullets(S.droneBullets,'#ff6666');
   drawBullets(S.friendlyDroneBullets,'#7dffb2');
-  drawWeapons();
+  drawWeapons(act3);
   fxDrawParticles();
   if(!bd3On)for(const g of S.gpuStations.slice(0,18)){
     const x=g.x;

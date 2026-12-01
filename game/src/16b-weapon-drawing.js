@@ -150,10 +150,9 @@ function drawWeaponBadge(){
   ctx.restore();
 }
 
-function drawWeapons(){
+function drawWeapons(bodies3d){
   for(const p of S.pickups)drawPickupIcon(p);
   drawBeams();
-  drawPlayerMissiles();
-  drawBombs();
+  if(!bodies3d){drawPlayerMissiles();drawBombs();}
   drawWeaponBadge();
 }

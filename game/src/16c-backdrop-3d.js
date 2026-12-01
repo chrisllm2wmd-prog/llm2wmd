@@ -114,7 +114,7 @@ function bd3Build(){
   const fov=40,d=(H/2)/Math.tan(fov*Math.PI/360);
   const cam=new T.PerspectiveCamera(fov,W/H,10,d+3000);
   bd3.scene=scene;bd3.cam=cam;bd3.d=d;bd3.W=W;bd3.H=H;
-  bd3.flick=[];bd3.beacons=[];bd3.racks=[];bd3.gpus=[];
+  bd3.flick=[];bd3.beacons=[];bd3.racks=[];bd3.gpus=[];bd3.front=[];bd3.debris=[];
   scene.fog=new T.Fog(0x041009,d+60,d+1250);
   scene.add(new T.AmbientLight(0x5f8a68,0.85));
   const moon=new T.DirectionalLight(0xa8dcff,0.5);moon.position.set(-0.5,1,0.7);scene.add(moon);
@@ -154,7 +154,8 @@ function bd3Build(){
       const x=x0*2+off,w=w0*2,h=h0*2;
       if(x+w<-200||x>W+200)continue;
       addBuilding(backMats,rf,X(x+14+w/2),w,h*1.35,30+rf()*30,-46,false);
-      addBuilding(frontMats,rf,X(x+w/2),w,h,26+rf()*24,0,true);
+      const fb=addBuilding(frontMats,rf,X(x+w/2),w,h,26+rf()*24,0,true);
+      bd3.front.push({b:fb,cx:x+w/2,w:w,h:h,y0:fb.position.y,mats:fb.material,dmg:0,tm:0,dir:1});
     }
   }
   // Skyline rows further back, taller, fading into the fog. Wide enough to cover the edges in perspective.
@@ -179,6 +180,11 @@ function bd3Build(){
     l.position.set(0,tb.h/2+4,0);tb.b.add(l);
     bd3.beacons.push({m:l,p:i*1.7});
   }
+
+  // Ruined look for buildings hit by an impact, and a pool of falling debris.
+  bd3.ruinMats=[new T.MeshLambertMaterial({color:0x4a4034,map:win,emissive:0xff5a20,emissiveMap:win,emissiveIntensity:0.3}),roof];
+  const debrisGeo=new T.BoxGeometry(1,1,1),debrisMat=new T.MeshLambertMaterial({color:0x2c3a2f,emissive:0x0c140e});
+  for(let i=0;i<40;i++){const m=new T.Mesh(debrisGeo,debrisMat);m.visible=false;scene.add(m);bd3.debris.push({m:m,vx:0,vy:0,vr:0,life:0});}
 
   // Reactor: on a support tower, glass containment with a turning circuit band, a pulsing core, two rings.
   const core=getReactorPosition();
@@ -236,6 +242,47 @@ function bd3Build(){
   }
 }
 
+/* City impacts: the nearest front building sinks and tilts, goes dark and sheds debris,
+   then is quietly rebuilt. Impacts are the explosions the game places at ground level. */
+function bd3Ruins(dt){
+  for(const e of S.explosions){
+    if(e.bd3seen)continue;
+    e.bd3seen=1;
+    if(e.y<H-45)continue;
+    let best=null,bd=1e9;
+    for(const f of bd3.front){const dd=Math.abs(f.cx-e.x);if(dd<bd){bd=dd;best=f;}}
+    if(!best||bd>80)continue;
+    if(best.dmg===0){best.dir=Math.random()<0.5?-1:1;best.b.material=bd3.ruinMats;}
+    best.dmg=1;best.tm=0;
+    let n=0;
+    for(const d of bd3.debris){
+      if(d.life>0)continue;
+      const sz=2+Math.random()*4;
+      d.m.scale.set(sz,sz*(0.6+Math.random()),sz);
+      d.m.position.set(best.b.position.x+(Math.random()-0.5)*best.w,-H/2+best.h*(0.6+Math.random()*0.4),4+Math.random()*10);
+      d.vx=(Math.random()-0.5)*0.16;d.vy=0.06+Math.random()*0.14;d.vr=(Math.random()-0.5)*0.02;d.life=1;d.m.visible=true;
+      if(++n>=10)break;
+    }
+  }
+  for(const f of bd3.front){
+    if(!f.dmg)continue;
+    f.tm+=dt;
+    // 0-450ms collapse, hold to 7s, rebuild over 2.5s.
+    let k=f.tm<450?f.tm/450:(f.tm<7000?1:Math.max(0,1-(f.tm-7000)/2500));
+    k=k*k*(3-2*k);
+    f.b.position.y=f.y0-f.h*0.42*k;
+    f.b.rotation.z=f.dir*0.13*k;
+    if(f.tm>=9500){f.dmg=0;f.b.material=f.mats;f.b.position.y=f.y0;f.b.rotation.z=0;}
+  }
+  for(const d of bd3.debris){
+    if(d.life<=0)continue;
+    d.vy-=0.0006*dt;
+    d.m.position.x+=d.vx*dt;d.m.position.y+=d.vy*dt;
+    d.m.rotation.x+=d.vr*dt;d.m.rotation.z+=d.vr*dt*0.7;
+    if(d.m.position.y<-H/2){d.life=0;d.m.visible=false;}
+  }
+}
+
 /* Draws the 3D backdrop onto the game canvas. Returns true if it drew (so the 2D versions are skipped). */
 function bd3Draw(frameDt){
   if(bd3.state==='idle'||bd3.state==='loading'){bd3Load();if(bd3.state!=='ready')return false;}
@@ -262,6 +309,7 @@ function bd3Draw(frameDt){
       bd3.nextFlick=t+(bd3.reduce?2400:500+Math.random()*900);
     }
     for(const b of bd3.beacons)b.m.visible=Math.sin(t*0.0035+b.p)>0.55;
+    bd3Ruins(frameDt||0);
     // Reactor.
     const rc=bd3.reactor;
     rc.g.visible=!!S.reactorBuilt;
